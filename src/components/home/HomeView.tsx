@@ -39,6 +39,8 @@ import {
   saveHomeLayouts,
 } from '../../data/defaultHomeLayouts';
 import { computeLayoutChanges, decodeLayoutsFromUrlHash } from '../../utils/layoutSync';
+import { SKIN_CATALOG } from '../../data/skinCatalog';
+import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 import { sound } from '../../audio/sound';
 import { WireframeElementBox } from './WireframeElementBox';
 import {
@@ -48,6 +50,7 @@ import {
   RightInspectorPanel,
 } from './HomeLayoutPanels';
 import { LayoutSyncModal } from './LayoutSyncModal';
+import { SkinDetailModal } from './SkinDetailModal';
 
 interface HomeViewProps {
   progress: UserProgress;
@@ -266,10 +269,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
     typeof window !== 'undefined' ? window.innerWidth : 390
   );
 
-  // 모바일 시트 & 공용 AGY 반영 모달 상태
+  // 모바일 시트 & 공용 AGY 반영 모달 & 스킨 상세 팝업 상태
   const [mobileLayerOpen, setMobileLayerOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [syncModalMode, setSyncModalMode] = useState<'EXPORT' | 'IMPORT' | null>(null);
+  const [equippedSkinId, setEquippedSkinId] = useState<string>('little-egg');
+  const [skinDetailIndex, setSkinDetailIndex] = useState<number | null>(null);
 
   const dragRef = useRef<DragInteraction | null>(null);
   const activeTabRef = useRef<HomeTabType>(activeTab);
@@ -398,7 +403,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // 편집 모드 키보드 단축키 (Ctrl+Z/Y, Ctrl+C/V, 화살표 이동, Delete 삭제)
   useEffect(() => {
-    if (!stageEditable) return;
+    if (!stageEditable || skinDetailIndex !== null) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -506,6 +511,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     stageEditable,
+    skinDetailIndex,
     selectedId,
     snapGrid,
     layouts,
@@ -572,27 +578,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
       const tab = activeTabRef.current;
       const newId = `${tab.toLowerCase()}-custom-${Date.now().toString(36)}`;
       const maxZ = layouts[tab].reduce((m, el) => Math.max(m, el.zIndex), 0);
+      const defaultW = kind === 'skin-catalog' ? 350 : 280;
       const defaultH =
-        kind === 'slot-grid' || kind === 'avatar'
-          ? 160
-          : kind === 'banner' || kind === 'asset-slot'
-            ? 100
-            : kind === 'button' ||
-                kind === 'segmented' ||
-                kind === 'badge' ||
-                kind === 'resource-chip' ||
-                kind === 'active-backing'
-              ? 42
-              : 74;
+        kind === 'skin-catalog'
+          ? 360
+          : kind === 'slot-grid' || kind === 'avatar'
+            ? 160
+            : kind === 'banner' || kind === 'asset-slot'
+              ? 100
+              : kind === 'button' ||
+                  kind === 'segmented' ||
+                  kind === 'badge' ||
+                  kind === 'resource-chip' ||
+                  kind === 'active-backing'
+                ? 42
+                : 74;
 
       const created: HomeLayoutElement = {
         id: newId,
         name: `새 요소 ${layouts[tab].length + 1}`,
         description: '신규 추가된 UI 요소 설명',
         kind,
-        x: 55,
+        x: kind === 'skin-catalog' ? 20 : 55,
         y: 160,
-        w: 280,
+        w: defaultW,
         h: defaultH,
         zIndex: maxZ + 1,
       };
@@ -1066,6 +1075,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onPointerDown={() => {
             if (stageEditable) setSelectedId(null);
           }}
+          style={
+            !stageEditable
+              ? {
+                  backgroundImage: `url(${barnBgUrl})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center top',
+                  backgroundRepeat: 'no-repeat',
+                }
+              : undefined
+          }
           className="flex-1 w-full overflow-y-auto overflow-x-hidden relative bg-white"
         >
           <div
@@ -1085,20 +1104,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
               className={`relative ${
                 stageEditable
                   ? 'bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]'
-                  : 'bg-white'
+                  : 'bg-transparent'
               }`}
             >
               {sortedForRender.map((el) => (
                 <WireframeElementBox
-                  key={el.id}
+                  key={`${activeTab}-${el.id}`}
                   element={el}
                   activeTab={activeTab}
                   isSelected={stageEditable && el.id === selectedId}
                   editable={stageEditable}
+                  equippedSkinId={equippedSkinId}
                   onSelectMouseDown={handleSelectMouseDown}
                   onResizeHandleDown={handleResizeHandleDown}
                   onTriggerPlay={onStartGame}
                   onTriggerTabChange={handleNavPreviewTabChange}
+                  onOpenSkinDetail={(idx) => setSkinDetailIndex(idx)}
                 />
               ))}
             </div>
@@ -1244,6 +1265,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
           onImportLayouts={handleImportLayouts}
           onResetAll={handleResetAll}
           onClose={() => setSyncModalMode(null)}
+        />
+      )}
+
+      {/* 7. 스킨 상세 팝업 (좌우 화살표 & 드래그 순차 탐색) */}
+      {skinDetailIndex !== null && (
+        <SkinDetailModal
+          skins={SKIN_CATALOG}
+          initialIndex={skinDetailIndex}
+          equippedSkinId={equippedSkinId}
+          onEquipSkin={(skinId) => {
+            sound.playTurn();
+            setEquippedSkinId(skinId);
+          }}
+          onClose={() => setSkinDetailIndex(null)}
         />
       )}
     </div>

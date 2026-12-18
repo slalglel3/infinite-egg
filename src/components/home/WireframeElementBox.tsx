@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Award,
+  Check,
   Coins,
   Flame,
   Gift,
@@ -16,16 +17,20 @@ import {
 } from 'lucide-react';
 import { HomeTabType } from '../../types/game';
 import { HomeLayoutElement, ResizeHandleDir } from '../../types/homeLayout';
+import { SKIN_CATALOG, SkinCatalogItem } from '../../data/skinCatalog';
+import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 
 interface WireframeElementBoxProps {
   element: HomeLayoutElement;
   activeTab: HomeTabType;
   isSelected: boolean;
   editable: boolean;
+  equippedSkinId?: string;
   onSelectMouseDown: (e: React.PointerEvent, elementId: string) => void;
   onResizeHandleDown: (e: React.PointerEvent, elementId: string, handle: ResizeHandleDir) => void;
   onTriggerPlay?: () => void;
   onTriggerTabChange?: (tab: HomeTabType) => void;
+  onOpenSkinDetail?: (skinIndex: number) => void;
 }
 
 const RESIZE_HANDLES: Array<{ dir: ResizeHandleDir; style: string; cursor: string; corner: boolean }> = [
@@ -233,11 +238,23 @@ function renderInnerWireframe(el: HomeLayoutElement) {
     }
 
     case 'asset-slot': {
+      if (el.id.endsWith('-bg-barn') || el.id.endsWith('-bg-particles')) {
+        return <div className="w-full h-full pointer-events-none" />;
+      }
+      if (el.id.includes('-sign-ropes')) {
+        return (
+          <div className="w-full h-full flex items-stretch justify-between px-7 pointer-events-none">
+            <div className="w-1.5 h-full rounded-full border border-amber-900/80 bg-amber-200/85" />
+            <div className="w-1.5 h-full rounded-full border border-amber-900/80 bg-amber-200/85" />
+          </div>
+        );
+      }
       const isBgContainer = isBackgroundContainerAsset(el);
       if (isBgContainer) {
         const isSmallPlate =
           el.id.includes('-plate') ||
           el.id.includes('-ropes') ||
+          el.id.includes('-sign-board') ||
           el.id.includes('-nav-bar-bg') ||
           el.id.includes('-nav-home-nest') ||
           el.h < 50;
@@ -459,48 +476,249 @@ function renderInnerWireframe(el: HomeLayoutElement) {
   }
 }
 
+interface SkinCatalogGridProps {
+  skins: SkinCatalogItem[];
+  equippedSkinId?: string;
+  editable: boolean;
+  onOpenSkinDetail?: (skinIndex: number) => void;
+}
+
+const SkinCatalogGrid: React.FC<SkinCatalogGridProps> = ({
+  skins,
+  equippedSkinId,
+  editable,
+  onOpenSkinDetail,
+}) => {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const dragScrollRef = useRef<{
+    active: boolean;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startScrollLeft: 0, moved: false });
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollWidth > el.clientWidth) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editable) return;
+    if (e.pointerType !== 'mouse') return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    dragScrollRef.current = {
+      active: true,
+      startX: e.clientX,
+      startScrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editable || !dragScrollRef.current.active) return;
+    const el = scrollerRef.current;
+    if (!el) return;
+    const dx = e.clientX - dragScrollRef.current.startX;
+    if (Math.abs(dx) > 6) {
+      dragScrollRef.current.moved = true;
+    }
+    if (dragScrollRef.current.moved) {
+      el.scrollLeft = dragScrollRef.current.startScrollLeft - dx;
+    }
+  };
+
+  const handlePointerUp = () => {
+    dragScrollRef.current.active = false;
+  };
+
+  const handleCardClick = (e: React.MouseEvent, idx: number) => {
+    if (editable) return;
+    e.stopPropagation();
+    if (dragScrollRef.current.moved) {
+      dragScrollRef.current.moved = false;
+      return;
+    }
+    onOpenSkinDetail?.(idx);
+  };
+
+  return (
+    <div
+      ref={scrollerRef}
+      data-skin-catalog-scroller="true"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onPointerLeave={handlePointerUp}
+      className={`w-full h-full grid grid-rows-4 grid-flow-col auto-cols-[79px] gap-2 overflow-x-auto overflow-y-hidden skin-hscroll px-1.5 pt-1.5 pb-3 ${
+        editable ? '' : 'cursor-grab active:cursor-grabbing'
+      }`}
+    >
+      {skins.map((skin, idx) => {
+        const isEquipped = skin.id === equippedSkinId;
+        const isLocked = skin.status === 'LOCKED';
+        const isBuyable = skin.status === 'BUYABLE';
+
+        return (
+          <button
+            key={skin.id}
+            type="button"
+            data-skin-card-id={skin.id}
+            data-skin-card-index={idx}
+            onClick={(e) => handleCardClick(e, idx)}
+            onDoubleClick={(e) => {
+              if (!editable) return;
+              e.stopPropagation();
+              onOpenSkinDetail?.(idx);
+            }}
+            className={`relative rounded-xl border p-1 flex flex-col items-center justify-between text-center transition-all select-none overflow-hidden ${
+              isEquipped
+                ? 'border-2 border-amber-500 bg-amber-50/95 ring-2 ring-amber-400/70 shadow-sm'
+                : isLocked
+                  ? 'border-dashed border-slate-400 bg-slate-100/85 text-slate-500'
+                  : 'border-slate-700 bg-white/95 hover:bg-amber-50/60'
+            } ${editable ? 'cursor-inherit' : 'cursor-pointer active:scale-[0.97]'}`}
+          >
+            {/* 상단 번호 / 장착 체크 */}
+            <div className="w-full flex items-center justify-between px-0.5 leading-none">
+              <span className="text-[8px] font-mono text-slate-400">#{idx + 1}</span>
+              {isEquipped ? (
+                <span className="w-3.5 h-3.5 rounded-full bg-amber-500 text-white flex items-center justify-center">
+                  <Check size={8} strokeWidth={3} />
+                </span>
+              ) : isLocked ? (
+                <Lock size={9} className="text-slate-400" />
+              ) : null}
+            </div>
+
+            {/* 중앙 미니 계란 와이어프레임 */}
+            <div className="flex-1 flex items-center justify-center min-h-0">
+              {isLocked ? (
+                <div className="w-8 h-9 rounded-full border border-dashed border-slate-400 bg-slate-200/60 flex items-center justify-center">
+                  <Lock size={12} className="text-slate-500" />
+                </div>
+              ) : (
+                <svg viewBox="0 0 100 116" className="h-9 w-auto" fill="none">
+                  <path
+                    d="M 50 10 C 74 10, 92 38, 92 65 C 92 90, 75 106, 50 106 C 25 106, 8 90, 8 65 C 8 38, 26 10, 50 10 Z"
+                    stroke="#0f172a"
+                    strokeWidth="4"
+                    fill={isEquipped ? '#fef3c7' : '#ffffff'}
+                  />
+                  <circle cx="38" cy="62" r="4" fill="#0f172a" />
+                  <circle cx="64" cy="62" r="4" fill="#0f172a" />
+                  <path
+                    d="M 43 72 Q 51 78 59 72"
+                    stroke="#0f172a"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+            </div>
+
+            {/* 하단 스킨명 & 상태 뱃지 */}
+            <div className="w-full flex flex-col items-center gap-0.5">
+              <span className="text-[9px] font-black text-slate-900 truncate max-w-full leading-tight">
+                {skin.name}
+              </span>
+              <span
+                className={`w-full py-0.5 rounded text-[8px] font-extrabold leading-none truncate ${
+                  isEquipped
+                    ? 'bg-amber-500 text-white'
+                    : isBuyable
+                      ? 'bg-amber-100 text-amber-900 border border-amber-400/80'
+                      : isLocked
+                        ? 'bg-slate-200 text-slate-500'
+                        : 'bg-slate-800 text-white'
+                }`}
+              >
+                {isEquipped
+                  ? '장착됨'
+                  : isBuyable
+                    ? `깃털 ${skin.priceFeathers}`
+                    : isLocked
+                      ? '잠금'
+                      : '보유'}
+              </span>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
   element,
   activeTab,
   isSelected,
   editable,
+  equippedSkinId,
   onSelectMouseDown,
   onResizeHandleDown,
   onTriggerPlay,
   onTriggerTabChange,
+  onOpenSkinDetail,
 }) => {
   const isPlayButton = element.kind === 'play-button';
   const navTargetTab = getNavTargetTab(element.id);
   const isPrimaryBtn = isPrimaryCtaButton(element, activeTab);
   const isBgContainer = element.kind === 'asset-slot' && isBackgroundContainerAsset(element);
-  const isFullscreenBackdrop =
-    element.id.endsWith('-bg-barn') || element.id.endsWith('-bg-particles');
+  const isBarnBg = element.id.endsWith('-bg-barn');
+  const isParticlesBg = element.id.endsWith('-bg-particles');
+  const isFullscreenBackdrop = isBarnBg || isParticlesBg;
+  const isHangingSignRopes = element.id.includes('-sign-ropes');
+  const isHangingSignBoard = element.id.includes('-sign-board');
+  const isHangingSignTitle = element.id.includes('-sign-title');
+  const isHangingSign = isHangingSignRopes || isHangingSignBoard || isHangingSignTitle;
+  const isSkinCatalog = element.kind === 'skin-catalog';
   const smallBox = element.w < 44 || element.h < 44;
 
-  const borderClass =
-    element.kind === 'active-backing'
-      ? 'border-2 border-amber-500 rounded-xl bg-amber-100/80 shadow-[0_0_0_2px_rgba(245,158,11,0.2)]'
-      : element.kind === 'play-button'
-        ? 'border-2 border-slate-900 rounded-xl bg-amber-200/85'
-        : element.kind === 'button'
-          ? isPrimaryBtn
-            ? 'border-2 border-slate-900 rounded-xl bg-amber-100/90'
-            : 'border-[1.5px] border-slate-800 rounded-xl bg-white'
-          : element.kind === 'badge'
-            ? 'border-2 border-slate-800 rounded-xl bg-white'
-            : element.kind === 'avatar'
-              ? 'border-[1.5px] border-dashed border-slate-600 rounded-2xl bg-white/75'
-              : element.kind === 'asset-slot'
-                ? isBgContainer
-                  ? 'border border-dashed border-slate-400 rounded-2xl bg-slate-50/70'
-                  : 'border-[1.5px] border-dashed border-slate-500 rounded-xl bg-white/95'
-                : element.kind === 'banner'
-                  ? 'border-[1.5px] border-dashed border-slate-500 rounded-2xl bg-white/95'
-                  : element.kind === 'text'
-                    ? 'border border-dashed border-slate-400 rounded-md bg-white/85'
-                    : element.kind === 'resource-chip'
-                      ? 'border border-slate-700 rounded-lg bg-white/95'
-                      : 'border-[1.5px] border-slate-700 rounded-xl bg-white/95';
+  const borderClass = isBarnBg
+    ? 'border-0 rounded-none bg-amber-950/15'
+    : isParticlesBg
+      ? editable && isSelected
+        ? 'border border-dashed border-blue-500 bg-blue-50/10'
+        : 'border-0 bg-transparent'
+      : isHangingSignRopes
+        ? 'border-0 bg-transparent'
+        : isHangingSignBoard
+          ? 'border-2 border-slate-900 rounded-xl bg-amber-50/92 shadow-sm'
+          : isSkinCatalog
+            ? 'border border-dashed border-slate-500/80 rounded-xl bg-white/82 backdrop-blur-[1px]'
+            : element.kind === 'active-backing'
+              ? 'border-2 border-amber-500 rounded-xl bg-amber-100/85 shadow-[0_0_0_2px_rgba(245,158,11,0.2)]'
+              : element.kind === 'play-button'
+                ? 'border-2 border-slate-900 rounded-xl bg-amber-200/92 shadow-sm'
+                : element.kind === 'button'
+                  ? isPrimaryBtn
+                    ? 'border-2 border-slate-900 rounded-xl bg-amber-100/92'
+                    : 'border-[1.5px] border-slate-800 rounded-xl bg-white/95'
+                  : element.kind === 'badge'
+                    ? 'border-2 border-slate-800 rounded-xl bg-white/95'
+                    : element.kind === 'avatar'
+                      ? 'border-[1.5px] border-dashed border-slate-600 rounded-2xl bg-white/80 backdrop-blur-[1px]'
+                      : element.kind === 'asset-slot'
+                        ? isBgContainer
+                          ? 'border border-dashed border-slate-500/75 rounded-2xl bg-white/78 backdrop-blur-[1px]'
+                          : 'border-[1.5px] border-dashed border-slate-500 rounded-xl bg-white/95'
+                        : element.kind === 'banner'
+                          ? 'border-[1.5px] border-dashed border-slate-500 rounded-2xl bg-white/92'
+                          : element.kind === 'text'
+                            ? 'border border-dashed border-slate-400 rounded-md bg-white/88'
+                            : element.kind === 'resource-chip'
+                              ? 'border border-slate-700 rounded-lg bg-white/95'
+                              : 'border-[1.5px] border-slate-700 rounded-xl bg-white/92';
 
   const interactivePreviewClick = !editable && isPlayButton && onTriggerPlay;
   const interactiveNavClick = !editable && navTargetTab !== null && onTriggerTabChange;
@@ -508,15 +726,30 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
     ? RESIZE_HANDLES.filter((h) => h.corner)
     : RESIZE_HANDLES;
 
+  const boxStyle: React.CSSProperties = {
+    left: `${element.x}px`,
+    top: `${element.y}px`,
+    width: `${element.w}px`,
+    height: `${element.h}px`,
+    zIndex: element.zIndex,
+  };
+
+  if (isBarnBg) {
+    boxStyle.backgroundImage = `url(${barnBgUrl})`;
+    boxStyle.backgroundSize = 'cover';
+    boxStyle.backgroundPosition = 'center top';
+    boxStyle.backgroundRepeat = 'no-repeat';
+  }
+
+  if (isHangingSign) {
+    boxStyle.transformOrigin = `50% ${Math.min(0, 52 - element.y)}px`;
+  }
+
   return (
     <div
-      style={{
-        left: `${element.x}px`,
-        top: `${element.y}px`,
-        width: `${element.w}px`,
-        height: `${element.h}px`,
-        zIndex: element.zIndex,
-      }}
+      data-element-id={element.id}
+      data-element-kind={element.kind}
+      style={boxStyle}
       onPointerDown={(e) => {
         if (!editable) return;
         onSelectMouseDown(e, element.id);
@@ -529,6 +762,8 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
         }
       }}
       className={`absolute select-none transition-shadow ${borderClass} ${
+        isHangingSign ? 'animate-sign-drop' : ''
+      } ${
         isFullscreenBackdrop
           ? 'pointer-events-none'
           : editable
@@ -542,7 +777,14 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
                 : ''
       } ${isFullscreenBackdrop && editable && isSelected ? 'ring-2 ring-blue-600' : ''}`}
     >
-      {interactivePreviewClick ? (
+      {isSkinCatalog ? (
+        <SkinCatalogGrid
+          skins={SKIN_CATALOG}
+          equippedSkinId={equippedSkinId}
+          editable={editable}
+          onOpenSkinDetail={onOpenSkinDetail}
+        />
+      ) : interactivePreviewClick ? (
         <button
           type="button"
           className="w-full h-full bg-transparent text-slate-900 cursor-pointer"

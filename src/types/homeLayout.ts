@@ -11,6 +11,7 @@ export type WireframeElementKind =
   | 'progress'
   | 'segmented'
   | 'slot-grid'
+  | 'skin-catalog'
   | 'list-row'
   | 'banner'
   | 'badge'

@@ -26,6 +26,7 @@ const VALID_KINDS = new Set<WireframeElementKind>([
   'progress',
   'segmented',
   'slot-grid',
+  'skin-catalog',
   'list-row',
   'banner',
   'badge',

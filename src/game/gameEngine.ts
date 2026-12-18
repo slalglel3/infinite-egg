@@ -15,6 +15,7 @@ import {
   toGroundPoint,
 } from './roadGeometry';
 import { sound } from '../audio/sound';
+import barnBgUrl from '../assets/backgrounds/barn_bg.webp';
 
 export class GameEngine {
   private mapGen: MapGenerator;
@@ -43,6 +44,7 @@ export class GameEngine {
   private fallVelZ: number = 0;
   private roadMaskCanvas: HTMLCanvasElement | null = null;
   private roadMaskCtx: CanvasRenderingContext2D | null = null;
+  private bgImage: HTMLImageElement | null = null;
 
   // 점프 체공 시간 캐시 (속도 비례 고정 도달 거리 유지)
   private jumpActiveDuration: number = GAME_CONSTANTS.JUMP_DURATION_SEC;
@@ -53,6 +55,12 @@ export class GameEngine {
   constructor() {
     this.mapGen = new MapGenerator();
     this.eggRenderer = new EggRenderer();
+
+    if (typeof Image !== 'undefined') {
+      const img = new Image();
+      img.src = barnBgUrl;
+      this.bgImage = img;
+    }
 
     const maxHp = GAME_CONSTANTS.BASE_HP;
 
@@ -943,12 +951,34 @@ export class GameEngine {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, this.screenWidth, this.screenHeight);
 
+    const hasBgImage =
+      this.bgImage !== null &&
+      this.bgImage.complete &&
+      this.bgImage.naturalWidth > 0 &&
+      this.bgImage.naturalHeight > 0;
+
+    if (hasBgImage && this.bgImage) {
+      const imgW = this.bgImage.naturalWidth;
+      const imgH = this.bgImage.naturalHeight;
+      const scale = Math.max(this.screenWidth / imgW, this.screenHeight / imgH);
+      const drawW = imgW * scale;
+      const drawH = imgH * scale;
+      const drawX = (this.screenWidth - drawW) * 0.5;
+      const drawY = (this.screenHeight - drawH) * 0.5;
+
+      ctx.drawImage(this.bgImage, drawX, drawY, drawW, drawH);
+
+      // 와이어프레임 경사로·계란 시인성을 유지하기 위한 은은한 밝기 베일
+      ctx.fillStyle = 'rgba(255, 252, 245, 0.28)';
+      ctx.fillRect(0, 0, this.screenWidth, this.screenHeight);
+    }
+
     const gridStep = GAME_CONSTANTS.PIXELS_PER_METER; // 100px = 1m
     const offsetX = ((-this.cameraX % gridStep) + gridStep) % gridStep;
     const offsetY = ((-this.cameraY % gridStep) + gridStep) % gridStep;
 
     ctx.save();
-    ctx.strokeStyle = '#f1f5f9';
+    ctx.strokeStyle = hasBgImage ? 'rgba(15, 23, 42, 0.08)' : '#f1f5f9';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = offsetX; x < this.screenWidth; x += gridStep) {

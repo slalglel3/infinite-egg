@@ -29,6 +29,7 @@ const VALID_KINDS = new Set([
   'progress',
   'segmented',
   'slot-grid',
+  'skin-catalog',
   'list-row',
   'banner',
   'badge',
