@@ -18,6 +18,14 @@ import {
 import { HomeTabType } from '../../types/game';
 import { HomeLayoutElement, ResizeHandleDir } from '../../types/homeLayout';
 import { SKIN_CATALOG, SkinCatalogItem } from '../../data/skinCatalog';
+import {
+  type ElementRuntimeOverride,
+  getNavTargetTab,
+  resolveElementRuntime,
+  resolveUiAction,
+  type UiAction,
+  type WireframeRuntimeContext,
+} from '../../utils/homeActions';
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 
 interface WireframeElementBoxProps {
@@ -26,6 +34,8 @@ interface WireframeElementBoxProps {
   isSelected: boolean;
   editable: boolean;
   equippedSkinId?: string;
+  runtimeCtx?: WireframeRuntimeContext;
+  onUiAction?: (action: UiAction) => void;
   onSelectMouseDown: (e: React.PointerEvent, elementId: string) => void;
   onResizeHandleDown: (e: React.PointerEvent, elementId: string, handle: ResizeHandleDir) => void;
   onTriggerPlay?: () => void;
@@ -58,25 +68,17 @@ function extractSegmentLabels(name: string): string[] {
   return ['옵션 A', '옵션 B'];
 }
 
-const NAV_ID_TO_TAB: Array<[string, HomeTabType]> = [
-  ['-nav-tab1-', 'SHOP'],
-  ['-nav-tab2-', 'SKINS'],
-  ['-nav-tab3-', 'MAIN'],
-  ['-nav-tab4-', 'MISSIONS'],
-  ['-nav-tab5-', 'CHALLENGE'],
-];
-
-function getNavTargetTab(id: string): HomeTabType | null {
-  for (const [token, tab] of NAV_ID_TO_TAB) {
-    if (id.includes(token)) return tab;
-  }
-  return null;
-}
-
-function isPrimaryCtaButton(el: HomeLayoutElement, activeTab: HomeTabType): boolean {
+function isPrimaryCtaButton(
+  el: HomeLayoutElement,
+  activeTab: HomeTabType,
+  override?: ElementRuntimeOverride
+): boolean {
   const navTab = getNavTargetTab(el.id);
   if (navTab) {
     return navTab === activeTab;
+  }
+  if (override?.highlight !== undefined) {
+    return override.highlight;
   }
   return (
     el.id.includes('active') ||
@@ -114,10 +116,11 @@ function isContainerCardOrButton(el: HomeLayoutElement): boolean {
   );
 }
 
-function renderInnerWireframe(el: HomeLayoutElement) {
+function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOverride = {}) {
   const isTiny = el.h <= 26 || el.w <= 42;
   const isCompact = el.h < 42 || el.w < 110;
   const isVeryNarrow = el.w < 84;
+  const labelText = override.text ?? el.name;
 
   switch (el.kind) {
     case 'active-backing':
@@ -128,7 +131,7 @@ function renderInnerWireframe(el: HomeLayoutElement) {
         <div className="w-full h-full flex items-center justify-center gap-2 px-3">
           <Play size={18} className="stroke-[2.5] shrink-0 text-slate-900" />
           <span className="text-base font-black tracking-tight text-slate-900 truncate">
-            {el.name}
+            {labelText}
           </span>
         </div>
       );
@@ -139,26 +142,29 @@ function renderInnerWireframe(el: HomeLayoutElement) {
       }
       if (isTiny) {
         return (
-          <div className="w-full h-full flex items-center justify-center px-1">
+          <div className="w-full h-full flex items-center justify-center px-1 relative">
             {el.name.includes('설정') || el.id.includes('settings') ? (
               <Settings size={13} className="text-slate-800 shrink-0" />
             ) : (
               <span className="text-[10px] font-black text-slate-900 truncate leading-none">
-                {el.name}
+                {labelText}
               </span>
+            )}
+            {override.badgeDot && (
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-rose-500 border border-white" />
             )}
           </div>
         );
       }
       return (
         <div
-          className={`w-full h-full flex items-center justify-center px-1.5 ${
+          className={`w-full h-full flex items-center justify-center px-1.5 relative ${
             isVeryNarrow && el.h >= 54 ? 'flex-col gap-1 text-center' : 'gap-1'
           }`}
         >
           {el.name.includes('설정') || el.id.includes('settings') ? (
             <Settings size={14} className="shrink-0 text-slate-800" />
-          ) : el.name.includes('잠금') ? (
+          ) : override.showLock === true || (override.showLock === undefined && el.name.includes('잠금')) ? (
             <Lock size={12} className="shrink-0 text-slate-500" />
           ) : !isVeryNarrow || el.h >= 54 ? (
             <Sparkles size={11} className="shrink-0 text-slate-700" />
@@ -166,10 +172,15 @@ function renderInnerWireframe(el: HomeLayoutElement) {
           <span
             className={`${
               isVeryNarrow ? 'text-[10px]' : 'text-xs'
-            } font-extrabold text-slate-900 leading-tight truncate max-w-full`}
+            } font-extrabold leading-tight truncate max-w-full ${
+              override.muted ? 'text-slate-500' : 'text-slate-900'
+            }`}
           >
-            {el.name}
+            {labelText}
           </span>
+          {override.badgeDot && (
+            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border border-white" />
+          )}
         </div>
       );
 
@@ -181,7 +192,7 @@ function renderInnerWireframe(el: HomeLayoutElement) {
               isTiny ? 'text-[10px]' : isCompact ? 'text-xs' : 'text-sm'
             } font-black tracking-wide text-slate-900 truncate max-w-full`}
           >
-            {el.name}
+            {labelText}
           </span>
           {!isCompact && el.h >= 46 && (
             <span className="text-[9px] font-mono text-slate-500 truncate max-w-full">
@@ -192,26 +203,32 @@ function renderInnerWireframe(el: HomeLayoutElement) {
       );
 
     case 'resource-chip': {
-      const sampleValue = el.id.includes('stamina-value')
-        ? '24/50'
-        : el.id.includes('feather-value')
-          ? '1,245'
-          : el.id.includes('stamina-cost')
-            ? '활동력 5'
-            : el.id.includes('hatch1-cost')
-              ? '100'
-              : el.id.includes('hatch10-cost')
-                ? '900'
-                : el.id.includes('reward-val')
-                  ? el.name.match(/\d+/)?.[0] ?? '10'
-                  : el.id.includes('best-record')
-                    ? 'BEST 0m'
-                    : el.name;
+      const sampleValue =
+        override.text ??
+        (el.id.includes('stamina-value')
+          ? '24/50'
+          : el.id.includes('feather-value')
+            ? '1,245'
+            : el.id.includes('stamina-cost')
+              ? '활동력 5'
+              : el.id.includes('hatch1-cost')
+                ? '100'
+                : el.id.includes('hatch10-cost')
+                  ? '900'
+                  : el.id.includes('reward-val')
+                    ? el.name.match(/\d+/)?.[0] ?? '10'
+                    : el.id.includes('best-record')
+                      ? 'BEST 0m'
+                      : el.name);
 
       if (isTiny) {
         return (
           <div className="w-full h-full flex items-center justify-center px-1 overflow-hidden">
-            <span className="text-[10px] font-mono font-black text-slate-900 truncate">
+            <span
+              className={`text-[10px] font-mono font-black truncate ${
+                override.muted ? 'text-rose-600' : 'text-slate-900'
+              }`}
+            >
               {sampleValue}
             </span>
           </div>
@@ -230,7 +247,11 @@ function renderInnerWireframe(el: HomeLayoutElement) {
             )}
             <span className="text-[10px] font-bold text-slate-700 truncate">{el.name}</span>
           </div>
-          <span className="text-[10px] font-mono font-black text-slate-900 shrink-0">
+          <span
+            className={`text-[10px] font-mono font-black shrink-0 ${
+              override.muted ? 'text-rose-600' : 'text-slate-900'
+            }`}
+          >
             {sampleValue}
           </span>
         </div>
@@ -246,6 +267,23 @@ function renderInnerWireframe(el: HomeLayoutElement) {
           <div className="w-full h-full flex items-stretch justify-between px-7 pointer-events-none">
             <div className="w-1.5 h-full rounded-full border border-amber-900/80 bg-amber-200/85" />
             <div className="w-1.5 h-full rounded-full border border-amber-900/80 bg-amber-200/85" />
+          </div>
+        );
+      }
+      if (override.showEggAvatar) {
+        return (
+          <div className="w-full h-full flex items-center justify-center p-0.5 pointer-events-none">
+            <svg viewBox="0 0 100 116" className="w-full h-full" fill="none">
+              <path
+                d="M 50 10 C 74 10, 92 38, 92 65 C 92 90, 75 106, 50 106 C 25 106, 8 90, 8 65 C 8 38, 26 10, 50 10 Z"
+                stroke="#0f172a"
+                strokeWidth="5"
+                fill="#fef3c7"
+              />
+              <circle cx="38" cy="62" r="5" fill="#0f172a" />
+              <circle cx="64" cy="62" r="5" fill="#0f172a" />
+              <path d="M 43 72 Q 51 78 59 72" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+            </svg>
           </div>
         );
       }
@@ -272,30 +310,44 @@ function renderInnerWireframe(el: HomeLayoutElement) {
 
       if (isTiny) {
         return (
-          <div className="w-full h-full flex items-center justify-center overflow-hidden">
+          <div className="w-full h-full flex items-center justify-center overflow-hidden relative">
             {el.name.includes('자물쇠') || el.name.includes('잠금') ? (
               <Lock size={12} className="text-slate-600 shrink-0" />
             ) : el.name.includes('곡식') || el.name.includes('활동력') ? (
               <Wheat size={12} className="text-amber-700 shrink-0" />
             ) : el.name.includes('설정') ? (
               <Settings size={13} className="text-slate-700 shrink-0" />
+            ) : override.text ? (
+              <span className="text-[10px] font-black text-amber-900 truncate px-0.5">
+                {override.text}
+              </span>
             ) : (
               <ImageIcon size={12} className="text-slate-600 shrink-0" />
+            )}
+            {override.badgeCount && override.badgeCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono font-black flex items-center justify-center border border-white shadow-sm">
+                {override.badgeCount}
+              </span>
             )}
           </div>
         );
       }
 
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 p-1 overflow-hidden text-center">
+        <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 p-1 overflow-hidden text-center relative">
           {el.name.includes('자물쇠') || el.name.includes('잠금') ? (
             <Lock size={14} className="text-slate-600 shrink-0" />
           ) : (
             <ImageIcon size={el.h >= 70 ? 18 : 13} className="text-slate-600 shrink-0" />
           )}
           <span className="text-[9px] font-mono font-bold text-slate-700 truncate max-w-full leading-tight">
-            [{el.name}]
+            {override.text ? override.text : `[${el.name}]`}
           </span>
+          {override.badgeCount && override.badgeCount > 0 && (
+            <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono font-black flex items-center justify-center border border-white shadow-sm">
+              {override.badgeCount}
+            </span>
+          )}
         </div>
       );
     }
@@ -357,26 +409,36 @@ function renderInnerWireframe(el: HomeLayoutElement) {
       );
     }
 
-    case 'progress':
+    case 'progress': {
+      const progressText =
+        override.subValue ??
+        override.text ??
+        (el.id.includes('row2') ? '124/500' : el.id.includes('row1') ? '3/3' : '50/50');
+      const progressPct =
+        override.progressRatio !== undefined
+          ? Math.max(0, Math.min(100, Math.round(override.progressRatio * 100)))
+          : el.id.includes('row2')
+            ? 28
+            : 100;
       return (
         <div className="w-full h-full flex flex-col justify-center gap-0.5 px-2 py-0.5 overflow-hidden">
           <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-slate-800">
             <span className="truncate">{el.name}</span>
             <span className="font-mono text-[9px] text-slate-600 shrink-0">
-              {el.id.includes('row2') ? '124/500' : el.id.includes('row1') ? '3/3' : '50/50'}
+              {progressText}
             </span>
           </div>
           <div className="w-full h-2 rounded-full border border-slate-800 p-0.5 bg-white">
             <div
-              className={`h-full rounded-full ${
-                el.id.includes('row2')
-                  ? 'w-[28%] bg-amber-500'
-                  : 'w-full bg-amber-400'
+              style={{ width: `${progressPct}%` }}
+              className={`h-full rounded-full transition-all duration-200 ${
+                progressPct >= 100 ? 'bg-amber-400' : 'bg-amber-500'
               }`}
             />
           </div>
         </div>
       );
+    }
 
     case 'slot-grid':
       return (
@@ -447,9 +509,11 @@ function renderInnerWireframe(el: HomeLayoutElement) {
                 : el.h >= 42
                   ? 'text-[11px] line-clamp-2 whitespace-normal'
                   : 'text-[11px] truncate'
-            } font-extrabold text-slate-900 leading-tight max-w-full`}
+            } font-extrabold leading-tight max-w-full ${
+              override.muted ? 'text-slate-500' : 'text-slate-900'
+            }`}
           >
-            {el.name}
+            {labelText}
           </span>
         </div>
       );
@@ -479,6 +543,7 @@ function renderInnerWireframe(el: HomeLayoutElement) {
 interface SkinCatalogGridProps {
   skins: SkinCatalogItem[];
   equippedSkinId?: string;
+  ownedSkinIds?: string[];
   editable: boolean;
   onOpenSkinDetail?: (skinIndex: number) => void;
 }
@@ -486,6 +551,7 @@ interface SkinCatalogGridProps {
 const SkinCatalogGrid: React.FC<SkinCatalogGridProps> = ({
   skins,
   equippedSkinId,
+  ownedSkinIds,
   editable,
   onOpenSkinDetail,
 }) => {
@@ -565,8 +631,15 @@ const SkinCatalogGrid: React.FC<SkinCatalogGridProps> = ({
     >
       {skins.map((skin, idx) => {
         const isEquipped = skin.id === equippedSkinId;
-        const isLocked = skin.status === 'LOCKED';
-        const isBuyable = skin.status === 'BUYABLE';
+        const isOwned = ownedSkinIds
+          ? ownedSkinIds.includes(skin.id)
+          : skin.status === 'OWNED';
+        const isBuyable = !isOwned && skin.unlockRule.kind === 'BUYABLE';
+        const isLocked = !isOwned && !isBuyable;
+        const price =
+          skin.unlockRule.kind === 'BUYABLE'
+            ? skin.unlockRule.priceFeathers
+            : skin.priceFeathers;
 
         return (
           <button
@@ -645,7 +718,7 @@ const SkinCatalogGrid: React.FC<SkinCatalogGridProps> = ({
                 {isEquipped
                   ? '장착됨'
                   : isBuyable
-                    ? `깃털 ${skin.priceFeathers}`
+                    ? `깃털 ${price}`
                     : isLocked
                       ? '잠금'
                       : '보유'}
@@ -664,15 +737,25 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
   isSelected,
   editable,
   equippedSkinId,
+  runtimeCtx,
+  onUiAction,
   onSelectMouseDown,
   onResizeHandleDown,
   onTriggerPlay,
   onTriggerTabChange,
   onOpenSkinDetail,
 }) => {
+  const override: ElementRuntimeOverride =
+    !editable && runtimeCtx ? resolveElementRuntime(element, runtimeCtx) : {};
+  const uiAction = !editable ? resolveUiAction(element.id) : null;
+
+  if (!editable && override.visible === false) {
+    return null;
+  }
+
   const isPlayButton = element.kind === 'play-button';
   const navTargetTab = getNavTargetTab(element.id);
-  const isPrimaryBtn = isPrimaryCtaButton(element, activeTab);
+  const isPrimaryBtn = isPrimaryCtaButton(element, activeTab, !editable ? override : undefined);
   const isBgContainer = element.kind === 'asset-slot' && isBackgroundContainerAsset(element);
   const isBarnBg = element.id.endsWith('-bg-barn');
   const isParticlesBg = element.id.endsWith('-bg-particles');
@@ -699,11 +782,15 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
             : element.kind === 'active-backing'
               ? 'border-2 border-amber-500 rounded-xl bg-amber-100/85 shadow-[0_0_0_2px_rgba(245,158,11,0.2)]'
               : element.kind === 'play-button'
-                ? 'border-2 border-slate-900 rounded-xl bg-amber-200/92 shadow-sm'
+                ? override.muted
+                  ? 'border-2 border-slate-500 rounded-xl bg-slate-200/90 shadow-sm'
+                  : 'border-2 border-slate-900 rounded-xl bg-amber-200/92 shadow-sm'
                 : element.kind === 'button'
-                  ? isPrimaryBtn
-                    ? 'border-2 border-slate-900 rounded-xl bg-amber-100/92'
-                    : 'border-[1.5px] border-slate-800 rounded-xl bg-white/95'
+                  ? override.disabled
+                    ? 'border border-slate-400 rounded-xl bg-slate-100/90 opacity-75'
+                    : isPrimaryBtn
+                      ? 'border-2 border-slate-900 rounded-xl bg-amber-100/92'
+                      : 'border-[1.5px] border-slate-800 rounded-xl bg-white/95'
                   : element.kind === 'badge'
                     ? 'border-2 border-slate-800 rounded-xl bg-white/95'
                     : element.kind === 'avatar'
@@ -720,19 +807,29 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
                               ? 'border border-slate-700 rounded-lg bg-white/95'
                               : 'border-[1.5px] border-slate-700 rounded-xl bg-white/92';
 
-  const interactivePreviewClick = !editable && isPlayButton && onTriggerPlay;
-  const interactiveNavClick = !editable && navTargetTab !== null && onTriggerTabChange;
+  const hasInteractiveAction =
+    !editable && !override.disabled && Boolean((onUiAction && uiAction) || (isPlayButton && onTriggerPlay) || (navTargetTab && onTriggerTabChange));
+  const interactivePreviewClick = !editable && isPlayButton && Boolean(onTriggerPlay || (onUiAction && uiAction));
   const visibleHandles = smallBox
     ? RESIZE_HANDLES.filter((h) => h.corner)
     : RESIZE_HANDLES;
 
+  const effectiveX =
+    !editable && override.positionOverrideX !== undefined
+      ? override.positionOverrideX
+      : element.x;
+
   const boxStyle: React.CSSProperties = {
-    left: `${element.x}px`,
+    left: `${effectiveX}px`,
     top: `${element.y}px`,
     width: `${element.w}px`,
     height: `${element.h}px`,
     zIndex: element.zIndex,
   };
+
+  if (element.id === 'mission-tab-active-back' && !editable) {
+    boxStyle.transition = 'left 180ms ease-out';
+  }
 
   if (isBarnBg) {
     boxStyle.backgroundImage = `url(${barnBgUrl})`;
@@ -745,6 +842,29 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
     boxStyle.transformOrigin = `50% ${Math.min(0, 52 - element.y)}px`;
   }
 
+  const handleBoxClick = (e: React.MouseEvent) => {
+    if (editable || override.disabled) return;
+    if (onUiAction && uiAction) {
+      e.stopPropagation();
+      onUiAction(uiAction);
+      return;
+    }
+    if (isPlayButton && onTriggerPlay) {
+      e.stopPropagation();
+      onTriggerPlay();
+    } else if (navTargetTab && onTriggerTabChange) {
+      e.stopPropagation();
+      onTriggerTabChange(navTargetTab);
+    }
+  };
+
+  const reactionAnimClass =
+    !editable && override.showBounce
+      ? 'animate-bounce'
+      : !editable && override.showShake
+        ? 'animate-pulse'
+        : '';
+
   return (
     <div
       data-element-id={element.id}
@@ -754,33 +874,26 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
         if (!editable) return;
         onSelectMouseDown(e, element.id);
       }}
-      onClick={() => {
-        if (interactivePreviewClick) {
-          onTriggerPlay();
-        } else if (interactiveNavClick) {
-          onTriggerTabChange(navTargetTab);
-        }
-      }}
+      onClick={handleBoxClick}
       className={`absolute select-none transition-shadow ${borderClass} ${
         isHangingSign ? 'animate-sign-drop' : ''
-      } ${
+      } ${reactionAnimClass} ${
         isFullscreenBackdrop
           ? 'pointer-events-none'
           : editable
             ? isSelected
               ? 'ring-2 ring-blue-600 ring-offset-1 cursor-move shadow-sm touch-none'
               : 'hover:ring-1 hover:ring-blue-400 cursor-grab touch-none'
-            : isPlayButton
-              ? 'cursor-pointer active:bg-amber-300/90'
-              : interactiveNavClick
-                ? 'cursor-pointer active:bg-amber-100/70'
-                : ''
+            : hasInteractiveAction
+              ? 'cursor-pointer active:scale-[0.98]'
+              : ''
       } ${isFullscreenBackdrop && editable && isSelected ? 'ring-2 ring-blue-600' : ''}`}
     >
       {isSkinCatalog ? (
         <SkinCatalogGrid
           skins={SKIN_CATALOG}
-          equippedSkinId={equippedSkinId}
+          equippedSkinId={runtimeCtx?.progress.equippedSkinId ?? equippedSkinId}
+          ownedSkinIds={!editable ? runtimeCtx?.progress.ownedSkinIds : undefined}
           editable={editable}
           onOpenSkinDetail={onOpenSkinDetail}
         />
@@ -789,10 +902,10 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
           type="button"
           className="w-full h-full bg-transparent text-slate-900 cursor-pointer"
         >
-          {renderInnerWireframe(element)}
+          {renderInnerWireframe(element, override)}
         </button>
       ) : (
-        renderInnerWireframe(element)
+        renderInnerWireframe(element, override)
       )}
 
       {/* 에디터 모드: 선택 시 레이어 순서 배지 & 크기 조절 핸들 */}

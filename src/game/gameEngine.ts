@@ -1,4 +1,6 @@
-import { Egg, SlopeSegment, Particle, GameStats, SlopeDirection, EggSplat, RoadObstacle } from '../types/game';
+import { Egg, SlopeSegment, Particle, GameStats, SlopeDirection, EggSplat, RoadObstacle, GameMode } from '../types/game';
+import { getSkinEffects, type SkinPassiveEffects } from '../data/skinCatalog';
+import { getChallengeConfig } from '../data/challenges';
 import { GAME_CONSTANTS } from './constants';
 import { MapGenerator } from './mapGenerator';
 import { EggRenderer } from './eggRenderer';
@@ -49,6 +51,15 @@ export class GameEngine {
   // 점프 체공 시간 캐시 (속도 비례 고정 도달 거리 유지)
   private jumpActiveDuration: number = GAME_CONSTANTS.JUMP_DURATION_SEC;
 
+  // 모드 및 스킨 패시브 런타임 캐시
+  private currentMode: GameMode = 'NORMAL';
+  private activeSkinEffects: Required<SkinPassiveEffects> = getSkinEffects('little-egg');
+  private speedIncreaseIntervalM: number = GAME_CONSTANTS.SPEED_INCREASE_INTERVAL_M;
+  private baseSpeed: number = GAME_CONSTANTS.INITIAL_SPEED;
+  private maxSpeed: number = GAME_CONSTANTS.MAX_SPEED;
+  private speedStep: number = GAME_CONSTANTS.SPEED_INCREASE_STEP;
+  private invincibleTimer: number = 0;
+
   // 콜백
   public onGameOver?: (stats: GameStats, reason: 'CRACKED' | 'FALL') => void;
 
@@ -97,6 +108,13 @@ export class GameEngine {
       itemsCollected: 0,
       isNewRecord: false,
       eggState: 'ROLLING',
+      mode: 'NORMAL',
+      jumpsCount: 0,
+      elapsedSec: 0,
+      targetDistanceMeters: undefined,
+      timeLimitSec: undefined,
+      challengeCleared: false,
+      shieldRemaining: 0,
     };
   }
 
@@ -126,12 +144,30 @@ export class GameEngine {
   }
 
   // 게임 재시작 및 완전 초기화
-  public restart(): void {
-    this.mapGen.bandageMultiplier = 1.0;
+  public restart(options?: { mode?: GameMode; skinId?: string }): void {
+    const mode: GameMode = options?.mode ?? 'NORMAL';
+    const skinId: string = options?.skinId ?? 'little-egg';
+    const effects = getSkinEffects(skinId);
+    const challengeCfg = getChallengeConfig(mode);
+
+    this.currentMode = mode;
+    this.activeSkinEffects = effects;
+
+    const speedMult = 1 + Math.min(0.25, Math.max(0, effects.speedBonusPct) / 100);
+    this.baseSpeed = GAME_CONSTANTS.INITIAL_SPEED * speedMult;
+    this.maxSpeed = Math.min(GAME_CONSTANTS.MAX_SPEED * 1.15, GAME_CONSTANTS.MAX_SPEED * speedMult);
+    this.speedStep = GAME_CONSTANTS.SPEED_INCREASE_STEP * speedMult;
+    this.speedIncreaseIntervalM = challengeCfg?.speedIntervalMeters ?? GAME_CONSTANTS.SPEED_INCREASE_INTERVAL_M;
+
+    const jumpPeakHeight =
+      GAME_CONSTANTS.JUMP_PEAK_PIXELS * (1 + Math.min(0.3, Math.max(0, effects.jumpPeakBonusPct) / 100));
+
+    this.mapGen.bandageMultiplier = 1 + Math.max(0, effects.bandageSpawnBonusPct) / 100;
     this.mapGen.reset(0, 0);
     this.segments = this.mapGen.generateInitialMap();
 
-    const maxHp = GAME_CONSTANTS.BASE_HP;
+    const maxHp = GAME_CONSTANTS.BASE_HP + Math.max(0, effects.maxHpBonus);
+    const shieldRemaining = Math.max(0, Math.floor(effects.reviveShield));
     const firstSeg = this.segments[0];
     const spawnT = 0.5;
     const spawnGroundX = firstSeg.startX + (firstSeg.endX - firstSeg.startX) * spawnT;
@@ -150,7 +186,7 @@ export class GameEngine {
       jumpStartY: 0,
       jumpStartX: 0,
       jumpProgress: 0,
-      jumpPeakHeight: GAME_CONSTANTS.JUMP_PEAK_PIXELS,
+      jumpPeakHeight,
       jumpArcOffset: 0,
       dropStartY: 0,
       deathTimer: 0,
@@ -164,12 +200,19 @@ export class GameEngine {
 
     this.stats = {
       distanceMeters: 0,
-      speed: GAME_CONSTANTS.INITIAL_SPEED,
+      speed: this.baseSpeed,
       hp: maxHp,
       maxHp,
       itemsCollected: 0,
       isNewRecord: false,
       eggState: 'ROLLING',
+      mode,
+      jumpsCount: 0,
+      elapsedSec: 0,
+      targetDistanceMeters: challengeCfg?.targetDistanceMeters,
+      timeLimitSec: challengeCfg?.timeLimitSec,
+      challengeCleared: false,
+      shieldRemaining,
     };
 
     this.particles = [];
@@ -182,6 +225,7 @@ export class GameEngine {
     this.gameOverReason = null;
     this.screenShake = 0;
     this.damageFlashTimer = 0;
+    this.invincibleTimer = 0;
     this.animTime = 0;
     this.fallVelZ = 0;
   }
@@ -211,6 +255,7 @@ export class GameEngine {
     this.egg.jumpStartY = this.egg.y;
     this.egg.jumpProgress = 0;
     this.egg.jumpArcOffset = 0;
+    this.stats.jumpsCount += 1;
 
     // 속도가 빨라져도 이동 거리는 항상 JUMP_DISTANCE_FORWARD로 고정하고 체공 시간만 자연스럽게 단축
     this.jumpActiveDuration = Math.max(
@@ -245,7 +290,10 @@ export class GameEngine {
     if (this.screenShake > 0) {
       this.screenShake = Math.max(0, this.screenShake - safeDt * 25);
     }
-    if (this.damageFlashTimer > 0) {
+    if (this.invincibleTimer > 0) {
+      this.invincibleTimer = Math.max(0, this.invincibleTimer - safeDt);
+      this.egg.flashDamage = this.invincibleTimer > 0 ? Math.floor(this.animTime * 16) % 2 === 0 : false;
+    } else if (this.damageFlashTimer > 0) {
       this.damageFlashTimer -= safeDt;
       if (this.damageFlashTimer <= 0) {
         this.egg.flashDamage = false;
@@ -308,6 +356,13 @@ export class GameEngine {
       return;
     }
 
+    if (this.isGameOver) {
+      return;
+    }
+
+    // 생존/주행 시간 누적
+    this.stats.elapsedSec += safeDt;
+
     // 고속 이동 및 프레임 드랍 시에도 길 경계를 뛰어넘지 않도록 1/90s 이하로 서브 스텝 분할
     const subSteps = Math.max(1, Math.ceil(safeDt / (1 / 90)));
     const stepDt = safeDt / subSteps;
@@ -317,11 +372,11 @@ export class GameEngine {
       this.stats.distanceMeters = Math.max(this.stats.distanceMeters, currentMeters);
 
       const speedStepCount = Math.floor(
-        this.stats.distanceMeters / GAME_CONSTANTS.SPEED_INCREASE_INTERVAL_M
+        this.stats.distanceMeters / this.speedIncreaseIntervalM
       );
       this.stats.speed = Math.min(
-        GAME_CONSTANTS.MAX_SPEED,
-        GAME_CONSTANTS.INITIAL_SPEED + speedStepCount * GAME_CONSTANTS.SPEED_INCREASE_STEP
+        this.maxSpeed,
+        this.baseSpeed + speedStepCount * this.speedStep
       );
 
       if (this.egg.state === 'ROLLING') {
@@ -332,6 +387,53 @@ export class GameEngine {
 
       if (this.egg.state !== 'ROLLING' && this.egg.state !== 'JUMPING') {
         break;
+      }
+    }
+
+    // 도전 모드 규칙 처리
+    if (!this.isGameOver && (this.egg.state === 'ROLLING' || this.egg.state === 'JUMPING')) {
+      const target = this.stats.targetDistanceMeters;
+      if (this.currentMode === 'ENDLESS_HARD') {
+        if (target && !this.stats.challengeCleared && this.stats.distanceMeters >= target) {
+          this.stats.challengeCleared = true;
+          sound.playReward();
+          this.spawnTextParticle(this.egg.x, this.egg.y - 30, `${target}m CLEAR!`, '#16a34a');
+        }
+      } else if (this.currentMode === 'BOSS_RAID') {
+        if (target && this.stats.distanceMeters >= target) {
+          this.stats.challengeCleared = true;
+          this.isGameOver = true;
+          this.gameOverReason = null;
+          this.stats.eggState = this.egg.state;
+          sound.playReward();
+          if (this.onGameOver) {
+            this.onGameOver(this.stats, 'CRACKED');
+          }
+          return;
+        }
+      } else if (this.currentMode === 'TIME_ATTACK') {
+        if (target && this.stats.distanceMeters >= target) {
+          this.stats.challengeCleared = true;
+          this.isGameOver = true;
+          this.gameOverReason = null;
+          this.stats.eggState = this.egg.state;
+          sound.playReward();
+          if (this.onGameOver) {
+            this.onGameOver(this.stats, 'CRACKED');
+          }
+          return;
+        }
+        if (this.stats.timeLimitSec !== undefined && this.stats.elapsedSec >= this.stats.timeLimitSec) {
+          this.stats.challengeCleared = false;
+          this.isGameOver = true;
+          this.gameOverReason = 'CRACKED';
+          this.stats.eggState = this.egg.state;
+          sound.playError();
+          if (this.onGameOver) {
+            this.onGameOver(this.stats, 'CRACKED');
+          }
+          return;
+        }
       }
     }
 
@@ -392,14 +494,17 @@ export class GameEngine {
         const distToItem = Math.hypot(this.egg.x - seg.item.x, groundY - seg.item.y);
         if (distToItem < 42) {
           seg.item.collected = true;
-          this.egg.hp = Math.min(this.egg.maxHp, this.egg.hp + GAME_CONSTANTS.BANDAGE_HEAL_HP);
+          const healAmount = Math.round(
+            GAME_CONSTANTS.BANDAGE_HEAL_HP * (1 + Math.max(0, this.activeSkinEffects.healBonusPct) / 100)
+          );
+          this.egg.hp = Math.min(this.egg.maxHp, this.egg.hp + healAmount);
           this.stats.hp = this.egg.hp;
           this.stats.itemsCollected++;
           sound.playHeal();
           this.spawnTextParticle(
             this.egg.x,
             this.egg.y - 25,
-            `+${GAME_CONSTANTS.BANDAGE_HEAL_HP} HP`,
+            `+${healAmount} HP`,
             '#059669'
           );
         }
@@ -527,21 +632,39 @@ export class GameEngine {
   }
 
   private applyDamage(damage: number, label: string): void {
-    this.egg.hp = Math.max(0, this.egg.hp - damage);
+    if (this.invincibleTimer > 0) return;
+
+    const reduction = Math.min(80, Math.max(0, this.activeSkinEffects.damageReductionPct)) / 100;
+    const reducedDamage = Math.max(1, Math.round(damage * (1 - reduction)));
+    const displayLabel = reducedDamage !== damage ? label.replace(`-${damage}HP`, `-${reducedDamage}HP`) : label;
+
+    this.egg.hp = Math.max(0, this.egg.hp - reducedDamage);
     this.stats.hp = this.egg.hp;
 
     this.egg.squishX = 1.35;
     this.egg.squishY = 0.72;
-    this.screenShake = Math.min(14, 4 + damage * 0.45);
+    this.screenShake = Math.min(14, 4 + reducedDamage * 0.45);
     this.egg.expression = 'PAIN';
 
-    sound.playImpact(damage);
-    this.spawnTextParticle(this.egg.x, this.egg.y - 25, label, '#dc2626');
+    sound.playImpact(reducedDamage);
+    this.spawnTextParticle(this.egg.x, this.egg.y - 25, displayLabel, '#dc2626');
 
     this.egg.flashDamage = true;
     this.damageFlashTimer = 0.12;
 
     if (this.egg.hp <= 0) {
+      if (this.stats.shieldRemaining > 0) {
+        this.stats.shieldRemaining -= 1;
+        const revivedHp = Math.max(1, Math.round(this.egg.maxHp * 0.35));
+        this.egg.hp = revivedHp;
+        this.stats.hp = revivedHp;
+        this.invincibleTimer = 1.6;
+        this.egg.flashDamage = true;
+        this.damageFlashTimer = 0.2;
+        sound.playReward();
+        this.spawnTextParticle(this.egg.x, this.egg.y - 32, 'SHIELD!', '#2563eb');
+        return;
+      }
       this.startCrackedSequence();
     }
   }

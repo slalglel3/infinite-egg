@@ -6,6 +6,40 @@ export type ItemType = 'BANDAGE';
 
 export type ObstacleKind = 'ROCK' | 'HAY' | 'VINE';
 
+export type GameMode = 'NORMAL' | 'ENDLESS_HARD' | 'BOSS_RAID' | 'TIME_ATTACK';
+
+export type MissionCategory = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUMULATIVE';
+
+export type MissionMetric =
+  | 'gamesPlayed'
+  | 'distanceMeters'
+  | 'jumps'
+  | 'bandages'
+  | 'gachaPulls'
+  | 'bossClears'
+  | 'timeAttackClears';
+
+export interface MissionPeriodCounters {
+  gamesPlayed: number;
+  distanceMeters: number;
+  jumps: number;
+  bandages: number;
+  gachaPulls: number;
+  bossClears: number;
+  timeAttackClears: number;
+}
+
+export interface MissionBucket {
+  periodKey: string;
+  counters: MissionPeriodCounters;
+  claimedIds: string[];
+}
+
+export interface UserSettings {
+  soundMuted: boolean;
+  hapticsEnabled: boolean;
+}
+
 export interface RoadObstacle {
   kind: ObstacleKind;
   t: number; // 세그먼트 진행률 (0 ~ 1)
@@ -110,8 +144,43 @@ export interface Particle {
 }
 
 export interface UserProgress {
+  version: 2;
+  // 프로필
+  nickname: string;
+  level: number;
+  exp: number;
+  // 재화
+  stamina: number;
+  maxStamina: number;
+  lastStaminaRegenAt: number;
+  feathers: number;
+  // 스킨 & 부화
+  ownedSkinIds: string[];
+  equippedSkinId: string;
+  gachaPityCount: number;
+  totalGachaPulls: number;
+  // 누적 기록
   bestDistanceMeters: number;
+  totalDistanceMeters: number;
   totalGamesPlayed: number;
+  totalJumps: number;
+  totalBandages: number;
+  totalFeathersEarned: number;
+  bossClears: number;
+  timeAttackClears: number;
+  // 주기별 미션 버킷
+  missions: {
+    daily: MissionBucket;
+    weekly: MissionBucket;
+    monthly: MissionBucket;
+    cumulative: MissionBucket;
+  };
+  // 도전 일일 버킷
+  challengeDateKey: string;
+  bossEntriesUsed: number;
+  endlessBonusClaimed: boolean;
+  // 설정
+  settings: UserSettings;
 }
 
 export type HomeTabType = 'SHOP' | 'SKINS' | 'MAIN' | 'MISSIONS' | 'CHALLENGE';
@@ -124,4 +193,37 @@ export interface GameStats {
   itemsCollected: number;
   isNewRecord: boolean;
   eggState: EggState;
+  mode: GameMode;
+  jumpsCount: number;
+  elapsedSec: number;
+  targetDistanceMeters?: number;
+  timeLimitSec?: number;
+  challengeCleared: boolean;
+  shieldRemaining: number;
 }
+
+export interface RunRewardSummary {
+  mode: GameMode;
+  distanceMeters: number;
+  isNewRecord: boolean;
+  challengeCleared: boolean;
+  feathersEarned: number;
+  staminaBonusEarned: number;
+  expEarned: number;
+  levelsGained: number;
+  previousLevel: number;
+  newLevel: number;
+  newlyUnlockedSkinIds: string[];
+  newlyClaimableMissions: number;
+  challengeRewardText?: string;
+}
+
+export interface GachaPullEntry {
+  skinId: string;
+  grade: '일반' | '희귀' | '영웅' | '전설';
+  isNew: boolean;
+  refundFeathers: number;
+  isPity?: boolean;
+}
+
+export type ShopPackId = 'grain_10' | 'grain_50' | 'feather_300' | 'golden_pack';

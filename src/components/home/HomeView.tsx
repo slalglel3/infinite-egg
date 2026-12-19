@@ -17,7 +17,14 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { HomeTabType, UserProgress } from '../../types/game';
+import {
+  GachaPullEntry,
+  GameMode,
+  HomeTabType,
+  MissionCategory,
+  ShopPackId,
+  UserProgress,
+} from '../../types/game';
 import {
   HomeLayoutElement,
   HomeTabsLayoutMap,
@@ -38,10 +45,29 @@ import {
   normalizeTabZOrder,
   saveHomeLayouts,
 } from '../../data/defaultHomeLayouts';
+import { CHALLENGES, getRemainingBossEntries, isChallengeUnlocked } from '../../data/challenges';
+import { getCategoryMissionItems } from '../../data/missions';
 import { computeLayoutChanges, decodeLayoutsFromUrlHash } from '../../utils/layoutSync';
-import { SKIN_CATALOG } from '../../data/skinCatalog';
+import { getSkinById, SKIN_CATALOG } from '../../data/skinCatalog';
+import {
+  type UiAction,
+  type WireframeRuntimeContext,
+} from '../../utils/homeActions';
+import {
+  buyOrEquipSkin,
+  claimAllMissions,
+  claimMission,
+  grantEmergencyStamina,
+  performGachaPull,
+  purchaseShopPack,
+  RUN_STAMINA_COST,
+  SHOP_PACKS,
+  syncTimedProgress,
+  updateNickname,
+  updateSettings,
+} from '../../utils/storage';
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
-import { sound } from '../../audio/sound';
+import { sound, triggerHaptic } from '../../audio/sound';
 import { WireframeElementBox } from './WireframeElementBox';
 import {
   LeftLayerPanel,
@@ -51,13 +77,40 @@ import {
 } from './HomeLayoutPanels';
 import { LayoutSyncModal } from './LayoutSyncModal';
 import { SkinDetailModal } from './SkinDetailModal';
+import {
+  GachaRatesModal,
+  GachaResultModal,
+  ProfileModal,
+  SettingsModal,
+  ShopPurchaseModal,
+  StaminaModal,
+} from './HomeInteractiveModals';
 
-interface HomeViewProps {
+export interface HomeViewProps {
   progress: UserProgress;
-  isMuted: boolean;
+  onUpdateProgress: (updater: (prev: UserProgress) => UserProgress) => void;
+  onStartRun: (mode: GameMode) => boolean;
   onToggleMute: () => void;
-  onStartGame: () => void;
+  onResetAllProgress: () => void;
 }
+
+type HomeModalState =
+  | { type: 'NONE' }
+  | { type: 'SKIN_DETAIL'; initialIndex: number }
+  | { type: 'SETTINGS' }
+  | { type: 'PROFILE' }
+  | { type: 'STAMINA' }
+  | { type: 'GACHA_RATES' }
+  | { type: 'GACHA_RESULT'; results: GachaPullEntry[]; totalRefundFeathers: number }
+  | { type: 'SHOP_PURCHASE'; packId: ShopPackId }
+  | { type: 'LAYOUT_SYNC'; mode: 'EXPORT' | 'IMPORT' };
+
+const EGG_CHEER_MESSAGES = [
+  '오늘도 안전하게 굴러가 볼까요?',
+  '점프 타이밍이 승리의 열쇠예요!',
+  '반창고를 챙기면 오래 버틸 수 있어요!',
+  '도전 모드에서 특별한 보상을 노려보세요!',
+];
 
 type DragInteraction =
   | {
@@ -240,11 +293,19 @@ function getInitialLayouts(): HomeTabsLayoutMap {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   progress,
-  isMuted,
+  onUpdateProgress,
+  onStartRun,
   onToggleMute,
-  onStartGame,
+  onResetAllProgress,
 }) => {
+  const isMuted = progress.settings.soundMuted;
+  const hapticsEnabled = progress.settings.hapticsEnabled;
+
   const [activeTab, setActiveTab] = useState<HomeTabType>('MAIN');
+  const [activeMissionCategory, setActiveMissionCategory] = useState<MissionCategory>('DAILY');
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const [eggBounceToken, setEggBounceToken] = useState(0);
+  const [gachaShakeToken, setGachaShakeToken] = useState(0);
   const [historyState, dispatchHistory] = useReducer(editorHistoryReducer, undefined, () => ({
     present: getInitialLayouts(),
     past: [],
@@ -262,22 +323,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [copiedElement, setCopiedElement] = useState<HomeLayoutElement | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
 
-  const [isPreviewMode, setIsPreviewMode] = useState(false);
+  // PC(>=840px)·모바일 공통 실행 모드 기본 시작
+  const [isPreviewMode, setIsPreviewMode] = useState(true);
   const [isMobileEditMode, setIsMobileEditMode] = useState(false);
   const [snapGrid, setSnapGrid] = useState(true);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 390
   );
 
-  // 모바일 시트 & 공용 AGY 반영 모달 & 스킨 상세 팝업 상태
+  // 모바일 시트 & 단일 모달 스택 가드
   const [mobileLayerOpen, setMobileLayerOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const [syncModalMode, setSyncModalMode] = useState<'EXPORT' | 'IMPORT' | null>(null);
-  const [equippedSkinId, setEquippedSkinId] = useState<string>('little-egg');
-  const [skinDetailIndex, setSkinDetailIndex] = useState<number | null>(null);
+  const [activeModal, setActiveModal] = useState<HomeModalState>({ type: 'NONE' });
 
   const dragRef = useRef<DragInteraction | null>(null);
   const activeTabRef = useRef<HomeTabType>(activeTab);
+  const cheerIndexRef = useRef(0);
   const snapPx = snapGrid ? 4 : 0;
   activeTabRef.current = activeTab;
 
@@ -287,15 +348,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const stageScaleRef = useRef<number>(stageScale);
   stageScaleRef.current = stageScale;
 
-  // PC에서는 기본 편집 모드(미리보기 토글 가능), 모바일에서는 기본 미리보기([UI 편집] 탭 시 즉시 편집)
+  // PC·모바일 모두 기본 실행 모드(!editable), [UI 편집] 전환 시에만 편집 가능
   const stageEditable = isDesktopViewport ? !isPreviewMode : isMobileEditMode;
 
   const showClipboardNotice = useCallback((msg: string) => {
     setClipboardNotice(msg);
     setTimeout(() => {
       setClipboardNotice((cur) => (cur === msg ? null : cur));
-    }, 1800);
+    }, 2200);
   }, []);
+
+  // 1초 타이머: 활동력 회복 카운트다운 및 미션 초기화 타이머 실시간 갱신
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowTs(now);
+      onUpdateProgress((prev) => syncTimedProgress(prev, now));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [onUpdateProgress]);
 
   useEffect(() => {
     const onResize = () => {
@@ -403,7 +474,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // 편집 모드 키보드 단축키 (Ctrl+Z/Y, Ctrl+C/V, 화살표 이동, Delete 삭제)
   useEffect(() => {
-    if (!stageEditable || skinDetailIndex !== null) return;
+    if (!stageEditable || activeModal.type !== 'NONE') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -511,7 +582,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     stageEditable,
-    skinDetailIndex,
+    activeModal.type,
     selectedId,
     snapGrid,
     layouts,
@@ -845,6 +916,225 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return Math.max(652, maxBottom);
   }, [currentElements]);
 
+  const handleStartRunWithFeedback = useCallback(
+    (mode: GameMode) => {
+      if (mode !== 'NORMAL' && !isChallengeUnlocked(mode, progress)) {
+        const cfg = CHALLENGES[mode];
+        sound.playError();
+        triggerHaptic(20, hapticsEnabled);
+        showClipboardNotice(
+          `해금 필요: 일반 모드 ${progress.bestDistanceMeters}/${cfg.unlockBestDistanceMeters}m`
+        );
+        return;
+      }
+      if (mode === 'BOSS_RAID' && getRemainingBossEntries(progress) <= 0) {
+        sound.playError();
+        triggerHaptic(20, hapticsEnabled);
+        showClipboardNotice('오늘의 보스 도전 입장 횟수(3/3)를 모두 사용했습니다.');
+        return;
+      }
+      const cost = mode === 'NORMAL' ? RUN_STAMINA_COST : CHALLENGES[mode].staminaCost;
+      if (progress.stamina < cost) {
+        sound.playError();
+        triggerHaptic(20, hapticsEnabled);
+        setActiveModal({ type: 'STAMINA' });
+        return;
+      }
+      const started = onStartRun(mode);
+      if (!started) {
+        sound.playError();
+        setActiveModal({ type: 'STAMINA' });
+      } else {
+        sound.playClick();
+        triggerHaptic(12, hapticsEnabled);
+      }
+    },
+    [progress, hapticsEnabled, onStartRun, showClipboardNotice]
+  );
+
+  const handleUiAction = useCallback(
+    (action: UiAction) => {
+      switch (action.type) {
+        case 'OPEN_PROFILE':
+          sound.playClick();
+          triggerHaptic(8, hapticsEnabled);
+          setActiveModal({ type: 'PROFILE' });
+          return;
+        case 'OPEN_STAMINA':
+          sound.playClick();
+          triggerHaptic(8, hapticsEnabled);
+          setActiveModal({ type: 'STAMINA' });
+          return;
+        case 'OPEN_FEATHER_SHOP':
+          sound.playClick();
+          if (activeTab === 'SHOP') {
+            showClipboardNotice(`보유 황금 깃털: ${progress.feathers.toLocaleString()}개 (주행·미션·도전에서 획득)`);
+          } else {
+            handleTabChange('SHOP');
+          }
+          return;
+        case 'OPEN_SETTINGS':
+          sound.playClick();
+          triggerHaptic(8, hapticsEnabled);
+          setActiveModal({ type: 'SETTINGS' });
+          return;
+        case 'SWITCH_TAB':
+          handleNavPreviewTabChange(action.tab);
+          return;
+        case 'OPEN_GACHA_RATES':
+          sound.playClick();
+          setActiveModal({ type: 'GACHA_RATES' });
+          return;
+        case 'POKE_GACHA_EGG':
+          sound.playClick();
+          triggerHaptic(10, hapticsEnabled);
+          setGachaShakeToken((v) => v + 1);
+          setTimeout(() => setGachaShakeToken(0), 500);
+          showClipboardNotice('부화 버튼을 눌러 새로운 계란 스킨을 만나보세요!');
+          return;
+        case 'GACHA_PULL': {
+          const res = performGachaPull(progress, action.count, Date.now());
+          if (!res.ok) {
+            sound.playError();
+            triggerHaptic(20, hapticsEnabled);
+            showClipboardNotice(`황금 깃털이 부족합니다 (${progress.feathers.toLocaleString()}/${res.costFeathers.toLocaleString()})`);
+            return;
+          }
+          sound.playGacha();
+          triggerHaptic(24, hapticsEnabled);
+          onUpdateProgress((prev) => {
+            const applied = performGachaPull(prev, action.count, Date.now());
+            return applied.ok ? applied.progress : prev;
+          });
+          setActiveModal({
+            type: 'GACHA_RESULT',
+            results: res.results,
+            totalRefundFeathers: res.totalRefundFeathers,
+          });
+          return;
+        }
+        case 'BUY_PACK': {
+          const pack = SHOP_PACKS[action.packId];
+          if (pack.currency === 'KRW') {
+            sound.playClick();
+            setActiveModal({ type: 'SHOP_PURCHASE', packId: action.packId });
+            return;
+          }
+          const res = purchaseShopPack(progress, action.packId, Date.now());
+          if (!res.ok) {
+            sound.playError();
+            triggerHaptic(20, hapticsEnabled);
+            showClipboardNotice(res.message);
+            return;
+          }
+          sound.playReward();
+          triggerHaptic(15, hapticsEnabled);
+          onUpdateProgress((prev) => {
+            const applied = purchaseShopPack(prev, action.packId, Date.now());
+            return applied.ok ? applied.progress : prev;
+          });
+          showClipboardNotice(res.message);
+          return;
+        }
+        case 'OPEN_EQUIPPED_SKIN': {
+          sound.playClick();
+          const idx = Math.max(
+            0,
+            SKIN_CATALOG.findIndex((s) => s.id === progress.equippedSkinId)
+          );
+          handleTabChange('SKINS');
+          setActiveModal({ type: 'SKIN_DETAIL', initialIndex: idx });
+          return;
+        }
+        case 'POKE_HOME_EGG': {
+          sound.playClick();
+          triggerHaptic(10, hapticsEnabled);
+          setEggBounceToken((v) => v + 1);
+          setTimeout(() => setEggBounceToken(0), 650);
+          const msg = EGG_CHEER_MESSAGES[cheerIndexRef.current % EGG_CHEER_MESSAGES.length];
+          cheerIndexRef.current += 1;
+          showClipboardNotice(msg);
+          return;
+        }
+        case 'START_RUN':
+          handleStartRunWithFeedback(action.mode);
+          return;
+        case 'SELECT_MISSION_CATEGORY':
+          sound.playClick();
+          triggerHaptic(8, hapticsEnabled);
+          setActiveMissionCategory(action.category);
+          return;
+        case 'CLAIM_ALL_MISSIONS': {
+          const res = claimAllMissions(progress, activeMissionCategory, Date.now());
+          if (!res.ok) {
+            sound.playError();
+            showClipboardNotice('수령할 완료 미션이 없습니다.');
+            return;
+          }
+          sound.playReward();
+          triggerHaptic(20, hapticsEnabled);
+          onUpdateProgress((prev) => {
+            const applied = claimAllMissions(prev, activeMissionCategory, Date.now());
+            return applied.ok ? applied.progress : prev;
+          });
+          showClipboardNotice(
+            `미션 ${res.claimedCount}건 수령! (+${res.feathersEarned} 깃털, +${res.expEarned} EXP)`
+          );
+          return;
+        }
+        case 'MISSION_ROW_ACTION': {
+          const items = getCategoryMissionItems(activeMissionCategory, progress);
+          const item = items[action.rowIndex];
+          if (!item) return;
+          if (item.state === 'CLAIMABLE') {
+            const res = claimMission(progress, activeMissionCategory, item.mission.id, Date.now());
+            if (res.ok) {
+              sound.playReward();
+              triggerHaptic(18, hapticsEnabled);
+              onUpdateProgress((prev) => {
+                const applied = claimMission(prev, activeMissionCategory, item.mission.id, Date.now());
+                return applied.ok ? applied.progress : prev;
+              });
+              showClipboardNotice(
+                `보상 수령! (+${res.feathersEarned} 깃털, +${res.expEarned} EXP)`
+              );
+            }
+          } else if (item.state === 'IN_PROGRESS') {
+            sound.playClick();
+            handleTabChange(item.mission.goTab);
+          }
+          return;
+        }
+        case 'CHALLENGE_CARD3_ACTION':
+          handleStartRunWithFeedback('TIME_ATTACK');
+          return;
+      }
+    },
+    [
+      activeTab,
+      activeMissionCategory,
+      hapticsEnabled,
+      progress,
+      onUpdateProgress,
+      handleTabChange,
+      handleNavPreviewTabChange,
+      handleStartRunWithFeedback,
+      showClipboardNotice,
+    ]
+  );
+
+  const runtimeCtx = useMemo<WireframeRuntimeContext>(
+    () => ({
+      progress,
+      activeTab,
+      activeMissionCategory,
+      nowTs,
+      eggBounceToken,
+      gachaShakeToken,
+    }),
+    [progress, activeTab, activeMissionCategory, nowTs, eggBounceToken, gachaShakeToken]
+  );
+
   const tabMeta = HOME_TAB_META[activeTab];
 
   return (
@@ -869,7 +1159,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onTogglePreview={() => setIsPreviewMode((v) => !v)}
             snapGrid={snapGrid}
             onToggleSnap={() => setSnapGrid((v) => !v)}
-            onStartGame={onStartGame}
+            onStartGame={() => handleStartRunWithFeedback('NORMAL')}
             canUndo={canUndo}
             canRedo={canRedo}
             undoCount={historyState.past.length}
@@ -943,7 +1233,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setSyncModalMode('EXPORT')}
+                    onClick={() => setActiveModal({ type: 'LAYOUT_SYNC', mode: 'EXPORT' })}
                     className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 ${
                       diffSummary.totalChanges > 0
                         ? 'border-blue-600 bg-white text-blue-700'
@@ -960,7 +1250,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={onStartGame}
+                    onClick={() => handleStartRunWithFeedback('NORMAL')}
                     className="h-8 px-2.5 rounded-lg border-2 border-slate-900 bg-white text-slate-900 text-[11px] font-black flex items-center gap-1 active:bg-slate-900/10"
                   >
                     <Play size={11} className="stroke-[2.5]" />
@@ -1027,7 +1317,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setSyncModalMode('EXPORT')}
+                    onClick={() => setActiveModal({ type: 'LAYOUT_SYNC', mode: 'EXPORT' })}
                     className="h-8 px-1.5 rounded-lg border border-blue-600 bg-blue-50 text-blue-700 text-[11px] font-black flex items-center gap-0.5 shrink-0"
                   >
                     <FileCode2 size={12} />
@@ -1085,7 +1375,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }
               : undefined
           }
-          className="flex-1 w-full overflow-y-auto overflow-x-hidden relative bg-white"
+          className="flex-1 w-full overflow-y-auto overflow-x-hidden relative isolate bg-white"
         >
           <div
             style={{
@@ -1101,7 +1391,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 transform: stageScale === 1 ? undefined : `scale(${stageScale})`,
                 transformOrigin: 'top left',
               }}
-              className={`relative ${
+              className={`relative isolate ${
                 stageEditable
                   ? 'bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]'
                   : 'bg-transparent'
@@ -1114,12 +1404,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   activeTab={activeTab}
                   isSelected={stageEditable && el.id === selectedId}
                   editable={stageEditable}
-                  equippedSkinId={equippedSkinId}
+                  equippedSkinId={progress.equippedSkinId}
+                  runtimeCtx={runtimeCtx}
+                  onUiAction={handleUiAction}
                   onSelectMouseDown={handleSelectMouseDown}
                   onResizeHandleDown={handleResizeHandleDown}
-                  onTriggerPlay={onStartGame}
+                  onTriggerPlay={() => handleStartRunWithFeedback('NORMAL')}
                   onTriggerTabChange={handleNavPreviewTabChange}
-                  onOpenSkinDetail={(idx) => setSkinDetailIndex(idx)}
+                  onOpenSkinDetail={(idx) => setActiveModal({ type: 'SKIN_DETAIL', initialIndex: idx })}
                 />
               ))}
             </div>
@@ -1219,7 +1511,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onPasteElement={handlePasteElement}
             onDeleteElement={handleDeleteElement}
             onResetAll={handleResetAll}
-            onOpenSyncModal={(mode) => setSyncModalMode(mode)}
+            onOpenSyncModal={(mode) => setActiveModal({ type: 'LAYOUT_SYNC', mode })}
           />
         </div>
       )}
@@ -1257,28 +1549,154 @@ export const HomeView: React.FC<HomeViewProps> = ({
         />
       )}
 
-      {/* 6. PC / 모바일 공용 AGY 반영 · 백업 · 불러오기 모달 */}
-      {syncModalMode && (
+      {/* 6. 단일 모달 스택 가드 (동시에 1개만 노출) */}
+      {activeModal.type === 'LAYOUT_SYNC' && (
         <LayoutSyncModal
           allLayouts={layouts}
-          initialMode={syncModalMode}
+          initialMode={activeModal.mode}
           onImportLayouts={handleImportLayouts}
           onResetAll={handleResetAll}
-          onClose={() => setSyncModalMode(null)}
+          onClose={() => setActiveModal({ type: 'NONE' })}
         />
       )}
 
-      {/* 7. 스킨 상세 팝업 (좌우 화살표 & 드래그 순차 탐색) */}
-      {skinDetailIndex !== null && (
+      {activeModal.type === 'SKIN_DETAIL' && (
         <SkinDetailModal
           skins={SKIN_CATALOG}
-          initialIndex={skinDetailIndex}
-          equippedSkinId={equippedSkinId}
-          onEquipSkin={(skinId) => {
-            sound.playTurn();
-            setEquippedSkinId(skinId);
+          initialIndex={activeModal.initialIndex}
+          progress={progress}
+          ownedSkinIds={progress.ownedSkinIds}
+          equippedSkinId={progress.equippedSkinId}
+          feathers={progress.feathers}
+          onEquipOrBuySkin={(skinId) => {
+            const res = buyOrEquipSkin(progress, skinId, Date.now());
+            if (res.ok) {
+              if (res.action === 'PURCHASED') {
+                sound.playReward();
+                triggerHaptic(18, hapticsEnabled);
+              } else {
+                sound.playClick();
+                triggerHaptic(10, hapticsEnabled);
+              }
+              onUpdateProgress((prev) => {
+                const applied = buyOrEquipSkin(prev, skinId, Date.now());
+                return applied.ok ? applied.progress : prev;
+              });
+              showClipboardNotice(res.message);
+            } else {
+              sound.playError();
+              triggerHaptic(20, hapticsEnabled);
+              showClipboardNotice(res.message);
+            }
           }}
-          onClose={() => setSkinDetailIndex(null)}
+          onGoShop={() => {
+            sound.playClick();
+            setActiveModal({ type: 'NONE' });
+            handleTabChange('SHOP');
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'PROFILE' && (
+        <ProfileModal
+          progress={progress}
+          onSaveNickname={(nick) => {
+            sound.playReward();
+            triggerHaptic(10, hapticsEnabled);
+            onUpdateProgress((prev) => updateNickname(prev, nick));
+            showClipboardNotice('닉네임이 변경되었습니다.');
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'SETTINGS' && (
+        <SettingsModal
+          progress={progress}
+          onToggleMute={onToggleMute}
+          onToggleHaptics={() => {
+            sound.playClick();
+            onUpdateProgress((prev) =>
+              updateSettings(prev, { hapticsEnabled: !prev.settings.hapticsEnabled })
+            );
+          }}
+          onOpenProfile={() => {
+            sound.playClick();
+            setActiveModal({ type: 'PROFILE' });
+          }}
+          onResetAllProgress={() => {
+            sound.playError();
+            setActiveModal({ type: 'NONE' });
+            onResetAllProgress();
+            showClipboardNotice('진행 데이터가 초기화되었습니다.');
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'STAMINA' && (
+        <StaminaModal
+          progress={progress}
+          nowTs={nowTs}
+          onGoShop={() => {
+            sound.playClick();
+            setActiveModal({ type: 'NONE' });
+            handleTabChange('SHOP');
+          }}
+          onClaimEmergencyStamina={() => {
+            sound.playReward();
+            triggerHaptic(15, hapticsEnabled);
+            onUpdateProgress((prev) => grantEmergencyStamina(prev, 15, Date.now()));
+            showClipboardNotice('긴급 응원 곡식 +15개를 보급받았습니다!');
+            setActiveModal({ type: 'NONE' });
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'GACHA_RATES' && (
+        <GachaRatesModal
+          pityCount={progress.gachaPityCount}
+          totalPulls={progress.totalGachaPulls}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'GACHA_RESULT' && (
+        <GachaResultModal
+          results={activeModal.results}
+          totalRefundFeathers={activeModal.totalRefundFeathers}
+          equippedSkinId={progress.equippedSkinId}
+          onEquipSkin={(skinId) => {
+            const skin = getSkinById(skinId);
+            sound.playClick();
+            triggerHaptic(10, hapticsEnabled);
+            onUpdateProgress((prev) => {
+              const applied = buyOrEquipSkin(prev, skinId, Date.now());
+              return applied.ok ? applied.progress : prev;
+            });
+            showClipboardNotice(`'${skin.name}' 스킨을 장착했습니다.`);
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
+        />
+      )}
+
+      {activeModal.type === 'SHOP_PURCHASE' && (
+        <ShopPurchaseModal
+          packId={activeModal.packId}
+          onConfirm={(packId) => {
+            const res = purchaseShopPack(progress, packId, Date.now());
+            sound.playReward();
+            triggerHaptic(18, hapticsEnabled);
+            onUpdateProgress((prev) => {
+              const applied = purchaseShopPack(prev, packId, Date.now());
+              return applied.ok ? applied.progress : prev;
+            });
+            showClipboardNotice(res.message);
+            setActiveModal({ type: 'NONE' });
+          }}
+          onClose={() => setActiveModal({ type: 'NONE' })}
         />
       )}
     </div>

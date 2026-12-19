@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Lock, Sparkles, X } from 'lucide-react';
-import { SkinCatalogItem } from '../../data/skinCatalog';
+import { Check, ChevronLeft, ChevronRight, Lock, ShoppingBag, Sparkles, X } from 'lucide-react';
+import {
+  evaluateSkinUnlockProgress,
+  SkinCatalogItem,
+} from '../../data/skinCatalog';
+import type { UserProgress } from '../../types/game';
 
 interface SkinDetailModalProps {
   skins: SkinCatalogItem[];
   initialIndex: number;
+  progress: UserProgress;
+  ownedSkinIds: string[];
   equippedSkinId: string;
-  onEquipSkin: (skinId: string) => void;
+  feathers: number;
+  onEquipOrBuySkin: (skinId: string) => void;
+  onGoShop: () => void;
   onClose: () => void;
 }
 
@@ -15,8 +23,12 @@ const SWIPE_THRESHOLD_PX = 42;
 export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
   skins,
   initialIndex,
+  progress,
+  ownedSkinIds,
   equippedSkinId,
-  onEquipSkin,
+  feathers,
+  onEquipOrBuySkin,
+  onGoShop,
   onClose,
 }) => {
   const [currentIndex, setCurrentIndex] = useState<number>(() =>
@@ -27,6 +39,16 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
 
   const skin = skins[currentIndex];
   const isEquipped = skin.id === equippedSkinId;
+  const evalRes = evaluateSkinUnlockProgress(skin, {
+    ...progress,
+    ownedSkinIds,
+    equippedSkinId,
+    feathers,
+  });
+  const isOwned = evalRes.status === 'OWNED';
+  const isBuyable = evalRes.status === 'BUYABLE';
+  const buyPrice = skin.unlockRule.kind === 'BUYABLE' ? skin.unlockRule.priceFeathers : skin.priceFeathers ?? 0;
+  const canAfford = feathers >= buyPrice;
 
   const goPrev = useCallback(() => {
     setCurrentIndex((idx) => (idx - 1 + skins.length) % skins.length);
@@ -95,7 +117,7 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1.5px] flex items-center justify-center p-4 select-none"
+      className="fixed inset-0 z-[120] bg-slate-900/55 backdrop-blur-[1.5px] flex items-center justify-center p-4 select-none"
       onClick={onClose}
     >
       <div
@@ -197,7 +219,7 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
                 />
               </svg>
 
-              {skin.status === 'LOCKED' && (
+              {!isOwned && !isBuyable && (
                 <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md border border-slate-500 bg-slate-100 text-slate-700 text-[9px] font-bold flex items-center gap-0.5 z-20">
                   <Lock size={10} />
                   <span>잠금</span>
@@ -231,15 +253,26 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
 
           <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col gap-1">
             <p className="text-xs text-slate-800 leading-relaxed">{skin.description}</p>
-            <span className="text-[10px] font-mono text-slate-500">
-              획득 조건: {skin.unlockHint}
-            </span>
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 gap-2">
+              <span className="truncate">획득 조건: {skin.unlockHint}</span>
+              {!isOwned && !isBuyable && (
+                <span className="font-bold text-slate-700 shrink-0">{evalRes.label}</span>
+              )}
+            </div>
+            {!isOwned && !isBuyable && evalRes.target > 1 && (
+              <div className="w-full h-1.5 rounded-full border border-slate-400 bg-white overflow-hidden mt-0.5">
+                <div
+                  className="h-full bg-amber-500"
+                  style={{ width: `${Math.round(evalRes.ratio * 100)}%` }}
+                />
+              </div>
+            )}
           </div>
 
-          {skin.status === 'OWNED' ? (
+          {isOwned ? (
             <button
               type="button"
-              onClick={() => onEquipSkin(skin.id)}
+              onClick={() => onEquipOrBuySkin(skin.id)}
               className={`h-11 rounded-xl border-2 text-xs font-black flex items-center justify-center gap-1.5 transition-colors ${
                 isEquipped
                   ? 'border-amber-600 bg-amber-100 text-amber-950'
@@ -249,14 +282,27 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
               {isEquipped && <Check size={15} />}
               <span>{isEquipped ? '현재 장착됨' : '이 스킨 장착하기'}</span>
             </button>
-          ) : skin.status === 'BUYABLE' ? (
-            <button
-              type="button"
-              onClick={() => onEquipSkin(skin.id)}
-              className="h-11 rounded-xl border-2 border-slate-900 bg-amber-200 text-slate-900 text-xs font-black flex items-center justify-center gap-1.5 active:bg-amber-300"
-            >
-              <span>깃털 {skin.priceFeathers?.toLocaleString()}개로 해금 · 장착 (미리보기)</span>
-            </button>
+          ) : isBuyable ? (
+            canAfford ? (
+              <button
+                type="button"
+                onClick={() => onEquipOrBuySkin(skin.id)}
+                className="h-11 rounded-xl border-2 border-slate-900 bg-amber-200 text-slate-900 text-xs font-black flex items-center justify-center gap-1.5 active:bg-amber-300"
+              >
+                <span>깃털 {buyPrice.toLocaleString()}개로 해금 · 장착</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onGoShop}
+                className="h-11 rounded-xl border-2 border-rose-500 bg-rose-50 text-rose-800 text-xs font-black flex items-center justify-center gap-1.5 active:bg-rose-100"
+              >
+                <ShoppingBag size={14} />
+                <span>
+                  깃털이 부족합니다 ({feathers.toLocaleString()}/{buyPrice.toLocaleString()}) · 상점으로 이동
+                </span>
+              </button>
+            )
           ) : (
             <button
               type="button"
@@ -264,7 +310,7 @@ export const SkinDetailModal: React.FC<SkinDetailModalProps> = ({
               className="h-11 rounded-xl border border-slate-300 bg-slate-100 text-slate-500 text-xs font-bold flex items-center justify-center gap-1.5 cursor-not-allowed"
             >
               <Lock size={13} />
-              <span>잠금 상태 ({skin.unlockHint})</span>
+              <span>잠금 상태 ({evalRes.label})</span>
             </button>
           )}
         </div>

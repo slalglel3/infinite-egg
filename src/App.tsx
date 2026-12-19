@@ -6,26 +6,46 @@ import { HUD } from './components/HUD';
 import { Controls } from './components/Controls';
 import { HomeView } from './components/home/HomeView';
 import { GameOverModal } from './components/GameOverModal';
-import { GameStats, UserProgress } from './types/game';
-import { loadUserProgress, addGameResult } from './utils/storage';
+import { GameMode, GameStats, RunRewardSummary, UserProgress } from './types/game';
+import { getSkinById, getSkinEffects } from './data/skinCatalog';
+import {
+  calculateRunRewards,
+  consumeRunEntry,
+  loadUserProgress,
+  resetAllProgress,
+  saveUserProgress,
+  syncTimedProgress,
+  updateSettings,
+} from './utils/storage';
 import { sound } from './audio/sound';
+
+const INITIAL_STATS: GameStats = {
+  distanceMeters: 0,
+  speed: 0,
+  hp: 100,
+  maxHp: 100,
+  itemsCollected: 0,
+  isNewRecord: false,
+  eggState: 'ROLLING',
+  mode: 'NORMAL',
+  jumpsCount: 0,
+  elapsedSec: 0,
+  challengeCleared: false,
+  shieldRemaining: 0,
+};
 
 export function App() {
   const [gameState, setGameState] = useState<'HOME' | 'PLAYING' | 'GAMEOVER'>('HOME');
-  const [userProgress, setUserProgress] = useState<UserProgress>(loadUserProgress());
-  const [stats, setStats] = useState<GameStats>({
-    distanceMeters: 0,
-    speed: 0,
-    hp: 100,
-    maxHp: 100,
-    itemsCollected: 0,
-    isNewRecord: false,
-    eggState: 'ROLLING',
-  });
+  const [userProgress, setUserProgress] = useState<UserProgress>(() => loadUserProgress());
+  const [currentMode, setCurrentMode] = useState<GameMode>('NORMAL');
+  const [stats, setStats] = useState<GameStats>(INITIAL_STATS);
   const [gameOverReason, setGameOverReason] = useState<'CRACKED' | 'FALL'>('CRACKED');
   const [isNewRecord, setIsNewRecord] = useState(false);
-  const [isMuted, setIsMuted] = useState(sound.getMuted());
+  const [lastRewardSummary, setLastRewardSummary] = useState<RunRewardSummary | null>(null);
   const [isPaused, setIsPaused] = useState(false);
+
+  const progressRef = useRef<UserProgress>(userProgress);
+  progressRef.current = userProgress;
 
   const engineRef = useRef<GameEngine | null>(null);
   if (!engineRef.current) {
@@ -33,14 +53,73 @@ export function App() {
   }
   const engine = engineRef.current;
 
-  const handleEngineGameOver = useCallback((finalStats: GameStats, reason: 'CRACKED' | 'FALL') => {
-    const result = addGameResult(finalStats);
-    setUserProgress(result.progress);
-    setIsNewRecord(result.isNewRecord);
-    setGameOverReason(reason);
-    setStats({ ...finalStats });
-    setGameState('GAMEOVER');
+  // sound 음소거 설정 동기화
+  useEffect(() => {
+    sound.setMuted(userProgress.settings.soundMuted);
+  }, [userProgress.settings.soundMuted]);
+
+  // userProgress 변경 시 자동 영속화
+  useEffect(() => {
+    saveUserProgress(userProgress);
+  }, [userProgress]);
+
+  // 1초 주기 활동력 자동 회복 & 일일/주간/월간 롤오버 반영
+  useEffect(() => {
+    const tick = () => {
+      const now = Date.now();
+      setUserProgress((prev) => {
+        const synced = syncTimedProgress(prev, now);
+        const changed =
+          synced.stamina !== prev.stamina ||
+          synced.challengeDateKey !== prev.challengeDateKey ||
+          synced.bossEntriesUsed !== prev.bossEntriesUsed ||
+          synced.endlessBonusClaimed !== prev.endlessBonusClaimed ||
+          synced.missions.daily.periodKey !== prev.missions.daily.periodKey ||
+          synced.missions.weekly.periodKey !== prev.missions.weekly.periodKey ||
+          synced.missions.monthly.periodKey !== prev.missions.monthly.periodKey;
+        if (!changed) return prev;
+        progressRef.current = synced;
+        return synced;
+      });
+    };
+
+    const intervalId = setInterval(tick, 1000);
+    return () => clearInterval(intervalId);
   }, []);
+
+  const handleUpdateProgress = useCallback(
+    (updater: (prev: UserProgress) => UserProgress) => {
+      setUserProgress((prev) => {
+        const next = updater(prev);
+        progressRef.current = next;
+        saveUserProgress(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleEngineGameOver = useCallback(
+    (finalStats: GameStats, reason: 'CRACKED' | 'FALL') => {
+      const current = progressRef.current;
+      const skinEffects = getSkinEffects(current.equippedSkinId);
+      const { progress: nextProgress, summary } = calculateRunRewards(
+        finalStats,
+        skinEffects,
+        current
+      );
+      progressRef.current = nextProgress;
+      saveUserProgress(nextProgress);
+      setUserProgress(nextProgress);
+      setLastRewardSummary(summary);
+      setIsNewRecord(summary.isNewRecord);
+      setGameOverReason(reason);
+      setStats({ ...finalStats });
+      setIsPaused(false);
+      setGameState('GAMEOVER');
+    },
+    []
+  );
 
   useEffect(() => {
     engine.onGameOver = handleEngineGameOver;
@@ -102,23 +181,72 @@ export function App() {
     }
   }, [engine, gameState]);
 
-  const handleStartGame = useCallback(() => {
-    engine.restart();
-    setIsPaused(false);
-    setStats({ ...engine.stats });
-    setGameState('PLAYING');
-  }, [engine]);
+  // 단일 게임 시작 게이트 (활동력/입장권 검증·차감 → 엔진 초기화)
+  const startRun = useCallback(
+    (mode: GameMode): boolean => {
+      const entry = consumeRunEntry(progressRef.current, mode);
+      if (!entry.ok) {
+        if (entry.progress !== progressRef.current) {
+          progressRef.current = entry.progress;
+          saveUserProgress(entry.progress);
+          setUserProgress(entry.progress);
+        }
+        return false;
+      }
+
+      const next = entry.progress;
+      progressRef.current = next;
+      saveUserProgress(next);
+      setUserProgress(next);
+      setCurrentMode(mode);
+      setLastRewardSummary(null);
+      setIsNewRecord(false);
+      setIsPaused(false);
+
+      engine.restart({ mode, skinId: next.equippedSkinId });
+      setStats({ ...engine.stats });
+      setGameState('PLAYING');
+      return true;
+    },
+    [engine]
+  );
+
+  const handleRestartCurrentMode = useCallback(() => {
+    const ok = startRun(currentMode);
+    if (!ok) {
+      // 활동력 또는 입장권이 부족하면 안전하게 홈 화면으로 이동
+      engine.stop();
+      setIsPaused(false);
+      setGameState('HOME');
+    }
+  }, [currentMode, engine, startRun]);
 
   const handleToggleMute = useCallback(() => {
-    const nextMuted = sound.toggleMute();
-    setIsMuted(nextMuted);
-  }, []);
+    const nextMuted = !progressRef.current.settings.soundMuted;
+    sound.setMuted(nextMuted);
+    handleUpdateProgress((prev) => updateSettings(prev, { soundMuted: nextMuted }));
+  }, [handleUpdateProgress]);
+
+  const handleResetAllProgress = useCallback(() => {
+    const fresh = resetAllProgress();
+    progressRef.current = fresh;
+    sound.setMuted(fresh.settings.soundMuted);
+    setUserProgress(fresh);
+    setLastRewardSummary(null);
+    setIsNewRecord(false);
+    setCurrentMode('NORMAL');
+    engine.stop();
+    setIsPaused(false);
+    setGameState('HOME');
+  }, [engine]);
 
   const handleTogglePause = useCallback(() => {
     if (!engine.isRunning || engine.isGameOver) return;
     const paused = engine.togglePause();
     setIsPaused(paused);
   }, [engine]);
+
+  const activeSkinName = getSkinById(userProgress.equippedSkinId)?.name ?? '꼬마 에그';
 
   return (
     <div className="relative w-full h-full overflow-hidden select-none touch-none bg-white">
@@ -135,10 +263,12 @@ export function App() {
         <>
           <HUD
             stats={stats}
+            activeSkinName={activeSkinName}
             onToggleMute={handleToggleMute}
             onGoHome={handleGoHome}
             onTogglePause={handleTogglePause}
-            isMuted={isMuted}
+            onRestart={handleRestartCurrentMode}
+            isMuted={userProgress.settings.soundMuted}
             isPaused={isPaused}
           />
           <Controls
@@ -153,20 +283,22 @@ export function App() {
       {gameState === 'HOME' && (
         <HomeView
           progress={userProgress}
-          isMuted={isMuted}
+          onUpdateProgress={handleUpdateProgress}
+          onStartRun={startRun}
           onToggleMute={handleToggleMute}
-          onStartGame={handleStartGame}
+          onResetAllProgress={handleResetAllProgress}
         />
       )}
 
-      {/* 4. 최소 와이어프레임 게임 오버 모달 */}
+      {/* 4. 게임 오버 / 클리어 결과 모달 */}
       {gameState === 'GAMEOVER' && (
         <GameOverModal
           stats={stats}
           reason={gameOverReason}
           progress={userProgress}
           isNewRecord={isNewRecord}
-          onRestart={handleStartGame}
+          rewardSummary={lastRewardSummary}
+          onRestart={handleRestartCurrentMode}
           onGoHome={handleGoHome}
         />
       )}
