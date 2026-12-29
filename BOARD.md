@@ -19,6 +19,7 @@
 - Capacitor Android(`com.slalglel.rollingegg`, `Rolling Egg`, `v4.0.0`, minSdk 23, 무권한, `allowBackup=false`, v1+v2 서명) + CSP + `build-apk.yml` 추가 (#16)
 
 ## 진행 메모 / 블로커 (Notes & Blockers)
-- 버전 정합성: `package.json`, `package-lock.json`, `HomeInteractiveModals.tsx`(`APP_VERSION`)를 `4.0.0`으로 통일.
-- 에셋 후속: `#11`~`#14`가 `image-ready` 상태로 커밋됨(`0b337a8`, 각 2~7MB 원본 PNG). 최적화(리사이즈/WebP 변환/투명화) 및 앱 아이콘·인게임 스프라이트·타이틀 로고 연결이 후속 과제로 남아 있음.
-- CI 확인: `Build Android APK` 워크플로우(`52582459423`) 실행 결과 확인 및 필요 시 `v4.0.0` 태그 반영 검증.
+- 버전 정합성: `package.json`, `package-lock.json`, `HomeInteractiveModals.tsx`(`APP_VERSION`)를 `4.0.0`으로 통일 (#18).
+- 에셋 통합 완료: `#11` 런처 아이콘(#19), `#12` `title_logo.webp`(#21), `#13` `egg_classic.webp`(#23), 미사용 6.8MB `app_icon_1024.png` `public/` → `src/assets/icons/` 이동(#24), `#14` `pickup_bandage.webp`/`pickup_feather.webp`(#25).
+- CI 확인: `Build Android APK` 워크플로우(`52585849576`, `41ada76`) 통과.
+- 남은 단계: 사람 승인 후 `v4.0.0` 태그 푸시 및 GitHub Release APK 첨부 검증, `#1` 종료. (참고: `src/assets/` 내 미참조 원본 PNG 5종 약 15.8MB 잔존, 번들 크기에는 미포함)
