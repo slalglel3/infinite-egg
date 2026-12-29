@@ -46,6 +46,13 @@ export function App() {
 
   const progressRef = useRef<UserProgress>(userProgress);
   progressRef.current = userProgress;
+  const lastSavedProgressRef = useRef<UserProgress>(userProgress);
+
+  const persistProgress = useCallback((next: UserProgress) => {
+    if (lastSavedProgressRef.current === next) return;
+    lastSavedProgressRef.current = next;
+    saveUserProgress(next);
+  }, []);
 
   const engineRef = useRef<GameEngine | null>(null);
   if (!engineRef.current) {
@@ -58,10 +65,10 @@ export function App() {
     sound.setMuted(userProgress.settings.soundMuted);
   }, [userProgress.settings.soundMuted]);
 
-  // userProgress 변경 시 자동 영속화
+  // userProgress 변경 시에만 자동 영속화 (동일 참조 중복 쓰기 방지)
   useEffect(() => {
-    saveUserProgress(userProgress);
-  }, [userProgress]);
+    persistProgress(userProgress);
+  }, [userProgress, persistProgress]);
 
   // 1초 주기 활동력 자동 회복 & 일일/주간/월간 롤오버 반영
   useEffect(() => {
@@ -91,12 +98,13 @@ export function App() {
     (updater: (prev: UserProgress) => UserProgress) => {
       setUserProgress((prev) => {
         const next = updater(prev);
+        if (next === prev) return prev;
         progressRef.current = next;
-        saveUserProgress(next);
+        persistProgress(next);
         return next;
       });
     },
-    []
+    [persistProgress]
   );
 
   const handleEngineGameOver = useCallback(
@@ -109,7 +117,7 @@ export function App() {
         current
       );
       progressRef.current = nextProgress;
-      saveUserProgress(nextProgress);
+      persistProgress(nextProgress);
       setUserProgress(nextProgress);
       setLastRewardSummary(summary);
       setIsNewRecord(summary.isNewRecord);
@@ -118,7 +126,7 @@ export function App() {
       setIsPaused(false);
       setGameState('GAMEOVER');
     },
-    []
+    [persistProgress]
   );
 
   useEffect(() => {
@@ -188,7 +196,7 @@ export function App() {
       if (!entry.ok) {
         if (entry.progress !== progressRef.current) {
           progressRef.current = entry.progress;
-          saveUserProgress(entry.progress);
+          persistProgress(entry.progress);
           setUserProgress(entry.progress);
         }
         return false;
@@ -196,7 +204,7 @@ export function App() {
 
       const next = entry.progress;
       progressRef.current = next;
-      saveUserProgress(next);
+      persistProgress(next);
       setUserProgress(next);
       setCurrentMode(mode);
       setLastRewardSummary(null);
@@ -208,7 +216,7 @@ export function App() {
       setGameState('PLAYING');
       return true;
     },
-    [engine]
+    [engine, persistProgress]
   );
 
   const handleRestartCurrentMode = useCallback(() => {
@@ -229,6 +237,7 @@ export function App() {
 
   const handleResetAllProgress = useCallback(() => {
     const fresh = resetAllProgress();
+    lastSavedProgressRef.current = fresh;
     progressRef.current = fresh;
     sound.setMuted(fresh.settings.soundMuted);
     setUserProgress(fresh);
