@@ -15,6 +15,7 @@ import {
   toGroundPoint,
 } from './roadGeometry';
 import barnBgUrl from '../assets/backgrounds/barn_bg.webp';
+import bandageSpriteUrl from '../assets/sprites/pickup_bandage.webp';
 
 export interface SceneRenderState {
   egg: Egg;
@@ -39,6 +40,7 @@ export class GameSceneRenderer {
   private roadMaskCanvas: HTMLCanvasElement | null = null;
   private roadMaskCtx: CanvasRenderingContext2D | null = null;
   private bgImage: HTMLImageElement | null = null;
+  private bandageImage: HTMLImageElement | null = null;
 
   constructor(
     camera: PerspectiveCamera,
@@ -53,6 +55,13 @@ export class GameSceneRenderer {
       const img = new Image();
       img.src = barnBgUrl;
       this.bgImage = img;
+
+      const bandageImg = new Image();
+      bandageImg.onerror = () => {
+        this.bandageImage = null;
+      };
+      bandageImg.src = bandageSpriteUrl;
+      this.bandageImage = bandageImg;
     }
   }
 
@@ -109,8 +118,8 @@ export class GameSceneRenderer {
       ctx.restore();
     }
 
-    // 3. 회복 아이템 & 획득 반경 와이어프레임
-    this.drawWireframeItems(ctx, state.segments, state.animTime);
+    // 3. 회복 아이템 & 획득 반경 (에셋 준비 시 반창고 스프라이트, 미준비/WIREFRAME 시 와이어프레임 폴백)
+    this.drawWireframeItems(ctx, state.segments, state.animTime, renderedAssetRoads);
 
     // 3.5. 길 위 장애물(돌멩이/짚더미/덩쿨) 와이어프레임 렌더링
     this.drawRoadObstacles(ctx, state.segments);
@@ -604,9 +613,17 @@ export class GameSceneRenderer {
   private drawWireframeItems(
     ctx: CanvasRenderingContext2D,
     segments: SlopeSegment[],
-    animTime: number
+    animTime: number,
+    useAssetSprite: boolean = false
   ): void {
     const time = animTime * 4;
+    const bandageSprite =
+      useAssetSprite &&
+      this.bandageImage &&
+      this.bandageImage.complete &&
+      this.bandageImage.naturalHeight > 0
+        ? this.bandageImage
+        : null;
 
     for (const seg of segments) {
       if (seg.item && !seg.item.collected) {
@@ -617,6 +634,28 @@ export class GameSceneRenderer {
         ctx.save();
         ctx.translate(p.sx, p.sy);
         ctx.scale(p.scale, p.scale);
+
+        if (bandageSprite) {
+          ctx.fillStyle = 'rgba(255, 248, 220, 0.35)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 18 + Math.sin(time * 1.2) * 2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.rotate(Math.sin(time * 0.7) * 0.08);
+          ctx.drawImage(bandageSprite, -18, -18, 36, 36);
+          ctx.rotate(-Math.sin(time * 0.7) * 0.08);
+
+          ctx.font = '800 9px monospace';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.strokeText('+25HP', 0, -21);
+          ctx.fillStyle = '#047857';
+          ctx.fillText('+25HP', 0, -21);
+
+          ctx.restore();
+          continue;
+        }
 
         ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
         ctx.lineWidth = 1;

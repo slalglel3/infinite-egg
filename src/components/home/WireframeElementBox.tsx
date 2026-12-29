@@ -29,6 +29,26 @@ import {
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 import titleLogoUrl from '../../assets/ui/title_logo.webp';
 import eggClassicUrl from '../../assets/sprites/egg_classic.webp';
+import pickupFeatherUrl from '../../assets/sprites/pickup_feather.webp';
+
+const HomeFeatherIcon: React.FC<{ fallback: React.ReactNode }> = ({ fallback }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <img
+      src={pickupFeatherUrl}
+      alt="황금 깃털"
+      draggable={false}
+      decoding="async"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-contain drop-shadow-[0_1px_2px_rgba(38,18,8,0.35)] pointer-events-none select-none"
+    />
+  );
+};
 
 const HomeEggAvatar: React.FC<{ name: string; fallback: React.ReactNode }> = ({
   name,
@@ -330,6 +350,14 @@ function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOve
             <span className="inline-block px-1 py-0.5 text-[8px] font-mono text-slate-400 leading-none truncate max-w-full">
               [{el.name}]
             </span>
+          </div>
+        );
+      }
+
+      if (el.id.includes('feather-icon')) {
+        return (
+          <div className="w-full h-full flex items-center justify-center p-0.5 overflow-hidden pointer-events-none">
+            <HomeFeatherIcon fallback={<Coins size={12} className="text-amber-600 shrink-0" />} />
           </div>
         );
       }
