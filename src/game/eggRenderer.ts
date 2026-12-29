@@ -1,7 +1,32 @@
 import { Egg, EggSplat, Particle } from '../types/game';
 import { GAME_CONSTANTS } from './constants';
+import eggClassicUrl from '../assets/sprites/egg_classic.webp';
 
 export class EggRenderer {
+  private spriteImg: HTMLImageElement | null = null;
+  private spriteLoaded = false;
+
+  constructor() {
+    if (typeof Image !== 'undefined') {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        this.spriteLoaded = true;
+      };
+      img.src = eggClassicUrl;
+      this.spriteImg = img;
+    }
+  }
+
+  private isSpriteReady(): boolean {
+    return (
+      this.spriteLoaded &&
+      this.spriteImg !== null &&
+      this.spriteImg.complete &&
+      this.spriteImg.naturalWidth > 0
+    );
+  }
+
   // 금(Crack) 패턴 벡터 (50, 58 기준 상대 좌표)
   private crackPatterns: Array<Array<{ x: number; y: number }>> = [
     [
@@ -73,6 +98,21 @@ export class EggRenderer {
     const shellPath = new Path2D(
       'M 50 10 C 74 10, 92 38, 92 65 C 92 90, 75 106, 50 106 C 25 106, 8 90, 8 65 C 8 38, 26 10, 50 10 Z'
     );
+    if (this.filledShell && this.isSpriteReady() && this.spriteImg) {
+      // 실제 달걀 스프라이트 (svg 8..92, 10..106 경계에 맞춰 배치)
+      ctx.drawImage(this.spriteImg, 6, 8, 88, 100);
+      if (egg.flashDamage) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+        ctx.fill(shellPath);
+        ctx.restore();
+      }
+      // 실시간 대미지 금(Crack)만 스프라이트 위에 합성
+      this.drawCracks(ctx, egg.hp, egg.maxHp);
+      ctx.restore();
+      return;
+    }
+
     if (this.filledShell) {
       const eggGrad = ctx.createRadialGradient(38, 38, 6, 50, 62, 54);
       if (egg.flashDamage) {
