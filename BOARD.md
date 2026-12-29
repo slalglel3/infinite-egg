@@ -9,7 +9,17 @@
 - **Seed DoD 이슈**: `#1`
 
 ## 핵심 결정 (Decisions)
-- 아직 기록된 결정 없음. (RFC/이슈에서 합의된 내용만 링크와 함께 1줄 기록)
+- 중복 1초 `syncTimedProgress` 타이머 제거 및 매초 localStorage 쓰기 방지 (PR #2 머지)
+- `storage.ts` → `src/services/` 4모듈 + 하위호환 배럴 분리 (PR #3 머지)
+- 와이어프레임 UI 에디터를 `?editor=1` 개발자 모드로 격리 (PR #4 머지)
+- `RoadAssetRenderer` OOP 모듈화(`RoadTextureStore`/`RoadSegmentMatcher`) 및 `ASSET` 기본 렌더링 연결 (PR #6 머지)
+- `gameEngine.ts` → `PerspectiveCamera`/`EggPhysicsController`/`GameSceneRenderer` 분리 (PR #7 머지)
+- `HomeView.tsx` → hooks/에디터 크롬 분리 (PR #9 머지)
+- Playwright 모바일 세로(390×844) E2E 스모크 테스트 및 `typecheck`/`test:e2e` 스크립트 추가 (PR #15 머지)
+- Capacitor Android 프로젝트(`com.slalglel.rollingegg`, `Rolling Egg`, `minSdkVersion=23`, 무권한, `allowBackup=false`, v1+v2 서명), CSP, `build-apk.yml` 추가 (PR #16 머지)
+- 버전 표기를 `4.0.0` (`package.json`, `APP_VERSION`)으로 `android/app/build.gradle`과 일치시킴
 
 ## 진행 메모 / 블로커 (Notes & Blockers)
-- 초기 환경 세팅 완료.
+- 이미지 요청 이슈 `#11`~`#14` 모두 `image-ready` 상태이며 원본 PNG가 커밋 `0b337a8`에 반영됨 (2048px+ 고해상도 2~7MB 원본 — 추후 최적화/인게임·런처 아이콘 연결 필요).
+- 워크트리 환경의 공유 `node_modules`에 `playwright` 바이너리가 설치되어 있지 않아 `npm run test:e2e`는 Playwright 설치 환경 또는 CI에서 최종 검증 필요.
+- `Build Android APK` GitHub Actions 워크플로우 실행 결과 확인 및 최종 `v4.0.0` 태그/릴리즈 반영 후 `#1` DoD 종료 예정.
