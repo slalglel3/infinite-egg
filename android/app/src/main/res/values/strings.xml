@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Rolling Egg</string>
+    <string name="title_activity_main">Rolling Egg</string>
+    <string name="package_name">com.slalglel.rollingegg</string>
+    <string name="custom_url_scheme">com.slalglel.rollingegg</string>
+</resources>
