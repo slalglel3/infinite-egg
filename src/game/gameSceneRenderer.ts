@@ -53,10 +53,15 @@ export class GameSceneRenderer {
 
     if (typeof Image !== 'undefined') {
       const img = new Image();
+      img.decoding = 'async';
+      img.onerror = () => {
+        this.bgImage = null;
+      };
       img.src = barnBgUrl;
       this.bgImage = img;
 
       const bandageImg = new Image();
+      bandageImg.decoding = 'async';
       bandageImg.onerror = () => {
         this.bandageImage = null;
       };
@@ -641,9 +646,10 @@ export class GameSceneRenderer {
           ctx.arc(0, 0, 18 + Math.sin(time * 1.2) * 2, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.rotate(Math.sin(time * 0.7) * 0.08);
+          const sway = Math.sin(time * 0.7) * 0.08;
+          ctx.rotate(sway);
           ctx.drawImage(bandageSprite, -18, -18, 36, 36);
-          ctx.rotate(-Math.sin(time * 0.7) * 0.08);
+          ctx.rotate(-sway);
 
           ctx.font = '800 9px monospace';
           ctx.textAlign = 'center';

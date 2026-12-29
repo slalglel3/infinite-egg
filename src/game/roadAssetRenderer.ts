@@ -45,6 +45,10 @@ export class RoadAssetRenderer {
   private readonly textureStore: RoadTextureStore;
   private readonly segmentMatcher: RoadSegmentMatcher;
   private dustMotes: DustMote[] = [];
+  private cachedGradCtx: CanvasRenderingContext2D | null = null;
+  private cachedGradVpH = -1;
+  private cachedFallbackBgGrad: CanvasGradient | null = null;
+  private cachedSunbeamGrad: CanvasGradient | null = null;
 
   constructor(
     textureStore: RoadTextureStore = new RoadTextureStore(),
@@ -204,6 +208,23 @@ export class RoadAssetRenderer {
       bgImage.naturalWidth > 0 &&
       bgImage.naturalHeight > 0;
 
+    // Cache vertical gradients per context & viewport height to avoid per-frame allocations
+    if (this.cachedGradCtx !== ctx || this.cachedGradVpH !== vpH) {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
+      bgGrad.addColorStop(0.0, '#4a2b17');
+      bgGrad.addColorStop(0.42, '#995c2b');
+      bgGrad.addColorStop(1.0, '#db9e4d');
+      this.cachedFallbackBgGrad = bgGrad;
+
+      const beamGrad = ctx.createLinearGradient(0, 0, 0, vpH * 0.85);
+      beamGrad.addColorStop(0, 'rgba(255, 230, 158, 0.09)');
+      beamGrad.addColorStop(1, 'rgba(255, 220, 133, 0)');
+      this.cachedSunbeamGrad = beamGrad;
+
+      this.cachedGradCtx = ctx;
+      this.cachedGradVpH = vpH;
+    }
+
     if (hasBgImage && bgImage) {
       const imgW = bgImage.naturalWidth;
       const imgH = bgImage.naturalHeight;
@@ -217,13 +238,9 @@ export class RoadAssetRenderer {
       // Subtle warm atmospheric tint so road planks and egg stay crisp
       ctx.fillStyle = 'rgba(74, 43, 23, 0.14)';
       ctx.fillRect(0, 0, vpW, vpH);
-    } else {
+    } else if (this.cachedFallbackBgGrad) {
       // Fallback: Warm golden-amber barn background gradient matching concept backdrop
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
-      bgGrad.addColorStop(0.0, '#4a2b17');
-      bgGrad.addColorStop(0.42, '#995c2b');
-      bgGrad.addColorStop(1.0, '#db9e4d');
-      ctx.fillStyle = bgGrad;
+      ctx.fillStyle = this.cachedFallbackBgGrad;
       ctx.fillRect(0, 0, vpW, vpH);
     }
 
@@ -233,32 +250,35 @@ export class RoadAssetRenderer {
     ctx.fillRect(vpW - 26, 0, 26, vpH);
 
     // Soft diagonal morning sunbeams streaming across upper barn
-    for (let i = 0; i < 4; i++) {
-      const shift = Math.sin(animTime * 0.55 + i * 1.4) * 10;
-      const x0 = vpW * (0.14 + i * 0.21) + shift;
-      const beamGrad = ctx.createLinearGradient(0, 0, 0, vpH * 0.85);
-      beamGrad.addColorStop(0, 'rgba(255, 230, 158, 0.09)');
-      beamGrad.addColorStop(1, 'rgba(255, 220, 133, 0)');
-      ctx.fillStyle = beamGrad;
-      ctx.beginPath();
-      ctx.moveTo(x0, 0);
-      ctx.lineTo(x0 + 58, 0);
-      ctx.lineTo(x0 + 230, vpH * 0.85);
-      ctx.lineTo(x0 + 130, vpH * 0.85);
-      ctx.closePath();
-      ctx.fill();
+    if (this.cachedSunbeamGrad) {
+      ctx.fillStyle = this.cachedSunbeamGrad;
+      for (let i = 0; i < 4; i++) {
+        const shift = Math.sin(animTime * 0.55 + i * 1.4) * 10;
+        const x0 = vpW * (0.14 + i * 0.21) + shift;
+        ctx.beginPath();
+        ctx.moveTo(x0, 0);
+        ctx.lineTo(x0 + 58, 0);
+        ctx.lineTo(x0 + 230, vpH * 0.85);
+        ctx.lineTo(x0 + 130, vpH * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
-    // Floating sunlit golden dust motes
+    // Floating sunlit golden dust motes (single fillStyle + globalAlpha to avoid per-mote string alloc)
+    ctx.save();
+    ctx.fillStyle = '#ffedb8';
+    const baseAlpha = ctx.globalAlpha;
     for (const m of this.dustMotes) {
       const mx = posMod(m.nx + m.vx * animTime, 1) * vpW;
       const my = posMod(m.ny + m.vy * animTime, 1) * vpH;
       const pulse = 0.7 + 0.3 * Math.sin(animTime * 2.2 + m.phase);
-      ctx.fillStyle = `rgba(255, 237, 184, ${(m.alpha * pulse).toFixed(3)})`;
+      ctx.globalAlpha = baseAlpha * m.alpha * pulse;
       ctx.beginPath();
       ctx.arc(mx, my, m.r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
   }
 
   // =========================================================================
