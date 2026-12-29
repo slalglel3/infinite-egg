@@ -27,6 +27,7 @@ import {
   type WireframeRuntimeContext,
 } from '../../utils/homeActions';
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
+import titleLogoUrl from '../../assets/ui/title_logo.webp';
 
 interface WireframeElementBoxProps {
   element: HomeLayoutElement;
@@ -759,17 +760,18 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
   const isBgContainer = element.kind === 'asset-slot' && isBackgroundContainerAsset(element);
   const isBarnBg = element.id.endsWith('-bg-barn');
   const isParticlesBg = element.id.endsWith('-bg-particles');
+  const isTitleLogo = element.id === 'home-title-logo';
   const isFullscreenBackdrop = isBarnBg || isParticlesBg;
   const isHangingSignRopes = element.id.includes('-sign-ropes');
   const isHangingSignBoard = element.id.includes('-sign-board');
   const isHangingSignTitle = element.id.includes('-sign-title');
-  const isHangingSign = isHangingSignRopes || isHangingSignBoard || isHangingSignTitle;
+  const isHangingSign = isHangingSignRopes || isHangingSignBoard || isHangingSignTitle || isTitleLogo;
   const isSkinCatalog = element.kind === 'skin-catalog';
   const smallBox = element.w < 44 || element.h < 44;
 
   const borderClass = isBarnBg
     ? 'border-0 rounded-none bg-amber-950/15'
-    : isParticlesBg
+    : isParticlesBg || isTitleLogo
       ? editable && isSelected
         ? 'border border-dashed border-blue-500 bg-blue-50/10'
         : 'border-0 bg-transparent'
@@ -889,7 +891,14 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
               : ''
       } ${isFullscreenBackdrop && editable && isSelected ? 'ring-2 ring-blue-600' : ''}`}
     >
-      {isSkinCatalog ? (
+      {isTitleLogo ? (
+        <img
+          src={titleLogoUrl}
+          alt="Rolling Egg"
+          draggable={false}
+          className="w-full h-full object-contain pointer-events-none select-none drop-shadow-[0_3px_6px_rgba(58,32,12,0.35)]"
+        />
+      ) : isSkinCatalog ? (
         <SkinCatalogGrid
           skins={SKIN_CATALOG}
           equippedSkinId={runtimeCtx?.progress.equippedSkinId ?? equippedSkinId}

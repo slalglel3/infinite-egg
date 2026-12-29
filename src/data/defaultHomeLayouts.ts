@@ -824,6 +824,17 @@ const DEFAULT_HOME_LAYOUTS_RAW: HomeTabsLayoutMap = {
   MAIN: [
     ...createCommonStageElements('home', 'MAIN'),
     {
+      id: 'home-title-logo',
+      name: 'Rolling Egg 타이틀 현판',
+      description: '홈 화면 상단 중앙에 매달리는 목재 현판 게임 타이틀 로고 배너',
+      kind: 'banner',
+      x: 84,
+      y: 56,
+      w: 222,
+      h: 96,
+      zIndex: 6,
+    },
+    {
       id: 'home-egg-name-plate',
       name: '계란 이름 명패 배경',
       description: '대표 계란 머리 위 이름표 나무판 에셋',
