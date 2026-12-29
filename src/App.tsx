@@ -46,6 +46,8 @@ export function App() {
 
   const progressRef = useRef<UserProgress>(userProgress);
   progressRef.current = userProgress;
+  const gameStateRef = useRef(gameState);
+  gameStateRef.current = gameState;
   const lastSavedProgressRef = useRef<UserProgress>(userProgress);
 
   const persistProgress = useCallback((next: UserProgress) => {
@@ -133,12 +135,25 @@ export function App() {
     engine.onGameOver = handleEngineGameOver;
   }, [engine, handleEngineGameOver]);
 
-  // 주기적으로 HUD stats 상태 동기화 (초당 30회, 일시정지 시 중단)
+  // 주기적으로 HUD stats 상태 동기화 (표시 필드 변경 시에만 갱신해 불필요한 30Hz 리렌더 방지)
   useEffect(() => {
     if (gameState !== 'PLAYING' || isPaused) return;
 
     const intervalId = setInterval(() => {
-      setStats({ ...engine.stats });
+      const next = engine.stats;
+      setStats((prev) => {
+        const unchanged =
+          prev.distanceMeters === next.distanceMeters &&
+          prev.hp === next.hp &&
+          prev.maxHp === next.maxHp &&
+          prev.shieldRemaining === next.shieldRemaining &&
+          prev.eggState === next.eggState &&
+          prev.challengeCleared === next.challengeCleared &&
+          prev.itemsCollected === next.itemsCollected &&
+          prev.mode === next.mode &&
+          Math.floor(prev.elapsedSec * 10) === Math.floor(next.elapsedSec * 10);
+        return unchanged ? prev : { ...next };
+      });
     }, 33);
 
     return () => clearInterval(intervalId);
@@ -151,19 +166,24 @@ export function App() {
     setGameState('HOME');
   }, [engine]);
 
-  // 안드로이드 하드웨어 뒤로가기 버튼 처리
+  // 안드로이드 하드웨어 뒤로가기 버튼 처리 (마운트 1회 등록 + 언마운트 시 안전 해제)
   useEffect(() => {
+    let disposed = false;
     let handler: { remove: () => Promise<void> } | null = null;
     try {
       CapApp.addListener('backButton', () => {
-        if (gameState === 'PLAYING' || gameState === 'GAMEOVER') {
+        if (gameStateRef.current === 'PLAYING' || gameStateRef.current === 'GAMEOVER') {
           engine.stop();
           setIsPaused(false);
           setGameState('HOME');
         }
       })
         .then((h) => {
-          handler = h;
+          if (disposed) {
+            h.remove().catch(() => {});
+          } else {
+            handler = h;
+          }
         })
         .catch(() => {});
     } catch {
@@ -171,11 +191,12 @@ export function App() {
     }
 
     return () => {
+      disposed = true;
       if (handler && typeof handler.remove === 'function') {
         handler.remove().catch(() => {});
       }
     };
-  }, [engine, gameState]);
+  }, [engine]);
 
   const handleJump = useCallback(() => {
     if (gameState === 'PLAYING') {
@@ -265,6 +286,7 @@ export function App() {
         onJump={handleJump}
         onTurn={handleTurn}
         onTogglePause={handleTogglePause}
+        isActive={gameState === 'PLAYING' && !isPaused}
       />
 
       {/* 2. 플레이 중 HUD & 조작 버튼 */}
