@@ -29,7 +29,7 @@ import {
   SHOP_PACKS,
 } from '../../utils/storage';
 
-const APP_VERSION = 'v3.9.0';
+const APP_VERSION = 'v4.0.0';
 
 function useEscapeClose(onClose: () => void) {
   useEffect(() => {

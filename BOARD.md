@@ -9,7 +9,16 @@
 - **Seed DoD 이슈**: `#1`
 
 ## 핵심 결정 (Decisions)
-- 아직 기록된 결정 없음. (RFC/이슈에서 합의된 내용만 링크와 함께 1줄 기록)
+- 중복 1초 `syncTimedProgress` 타이머 제거 및 변경 시에만 `localStorage` 저장 (#2)
+- `storage.ts` 4개 도메인 서비스 분리 + 하위호환 배럴 유지 (#3)
+- 와이어프레임 UI 에디터를 `?editor=1` 개발자 모드 뒤로 격리 (#4)
+- `RoadAssetRenderer` OOP 분리 및 `GameEngine` 기본 `'ASSET'` 렌더링 연결 (#6)
+- `gameEngine.ts` OOP 분리(`PerspectiveCamera` / `EggPhysicsController` / `GameSceneRenderer`) (#7)
+- `HomeView.tsx` 훅/에디터 분리 (#9)
+- Playwright 모바일 세로(390×844) E2E 스모크 테스트 추가 (#15)
+- Capacitor Android(`com.slalglel.rollingegg`, `Rolling Egg`, `v4.0.0`, minSdk 23, 무권한, `allowBackup=false`, v1+v2 서명) + CSP + `build-apk.yml` 추가 (#16)
 
 ## 진행 메모 / 블로커 (Notes & Blockers)
-- 초기 환경 세팅 완료.
+- 버전 정합성: `package.json`, `package-lock.json`, `HomeInteractiveModals.tsx`(`APP_VERSION`)를 `4.0.0`으로 통일.
+- 에셋 후속: `#11`~`#14`가 `image-ready` 상태로 커밋됨(`0b337a8`, 각 2~7MB 원본 PNG). 최적화(리사이즈/WebP 변환/투명화) 및 앱 아이콘·인게임 스프라이트·타이틀 로고 연결이 후속 과제로 남아 있음.
+- CI 확인: `Build Android APK` 워크플로우(`52582459423`) 실행 결과 확인 및 필요 시 `v4.0.0` 태그 반영 검증.
