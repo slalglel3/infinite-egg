@@ -1,61 +1,17 @@
-import roadManifestRaw from '../assets/roads/roadManifest.json';
 import { SlopeDirection, SlopeSegment } from '../types/game';
 import { GAME_CONSTANTS } from './constants';
+import {
+  CornerPieceMeta,
+  ROAD_VIS_WIDTH_SCALE,
+  RoadPieceMeta,
+  RoadSegmentMatcher,
+  SegmentVisualCache,
+} from './roadSegmentMatcher';
+import { RoadTextureStore } from './roadTextureStore';
 
 export type VisualMode = 'ASSET' | 'HYBRID' | 'WIREFRAME';
-
-export interface RoadPieceMeta {
-  id: string;
-  file: string;
-  mirror: boolean;
-  w: number;
-  h: number;
-  a_px: [number, number];
-  b_px: [number, number];
-  normal_px: [number, number];
-  pad_top_px: number;
-  pad_bot_px: number;
-  walk_half_w_px: number;
-  walk_half_w_ortho_px: number;
-  gap_t0: number;
-  gap_t1: number;
-  length_px: number;
-}
-
-export interface CornerPieceMeta {
-  id: string;
-  file: string;
-  mirror: boolean;
-  w: number;
-  h: number;
-  pivot_px: [number, number];
-  deck_w_px: number;
-}
-
-interface RoadManifest {
-  ltr: Record<'short' | 'cont' | 'long' | 'broken', RoadPieceMeta[]>;
-  rtl: Record<'short' | 'cont' | 'long' | 'broken', RoadPieceMeta[]>;
-  corners: {
-    left: CornerPieceMeta[];
-    right: CornerPieceMeta[];
-  };
-}
-
-interface SegmentVisualCache {
-  type: SlopeSegment['type'];
-  dirKey?: 'ltr' | 'rtl';
-  side?: 'left' | 'right';
-  asset?: RoadPieceMeta;
-  fillerAsset?: RoadPieceMeta;
-  cornerAsset?: CornerPieceMeta;
-  trimStart: number;
-  trimEnd: number;
-  extStart: number;
-  extEnd: number;
-  leftSpan: number;
-  rightSpan: number;
-  natTotal: number;
-}
+export type { RoadPieceMeta, CornerPieceMeta };
+export { RoadTextureStore, RoadSegmentMatcher };
 
 interface DustMote {
   nx: number;
@@ -67,17 +23,9 @@ interface DustMote {
   phase: number;
 }
 
-const roadManifest = roadManifestRaw as unknown as RoadManifest;
-
-const roadAssetUrls = import.meta.glob<string>('../assets/roads/*.webp', {
-  eager: true,
-  import: 'default',
-});
-
-const ROAD_VERTICAL_RATIO = 4 / 9;
+const ROAD_VERTICAL_RATIO = GAME_CONSTANTS.ROAD_VERTICAL_RATIO;
 const PERSPECTIVE_K = 1.8;
 const PERSPECTIVE_W_MIN = 0.2;
-const VIS_WIDTH_SCALE = 1.24;
 const SLICES_PER_SEGMENT = 10;
 const TRIANGLE_SEAM_PAD_PX = 0.65;
 
@@ -94,31 +42,17 @@ function posMod(n: number, m: number): number {
 }
 
 export class RoadAssetRenderer {
-  private rawUrlByFile = new Map<string, string>();
-  private rawImages = new Map<string, HTMLImageElement>();
-  private mirroredCanvases = new Map<string, HTMLCanvasElement>();
-  private segmentCache = new Map<number, SegmentVisualCache>();
-  private lastBucketChoice = new Map<string, string>();
+  private readonly textureStore: RoadTextureStore;
+  private readonly segmentMatcher: RoadSegmentMatcher;
   private dustMotes: DustMote[] = [];
 
-  constructor() {
-    for (const [globPath, url] of Object.entries(roadAssetUrls)) {
-      const fileName = globPath.split('/').pop();
-      if (fileName) {
-        this.rawUrlByFile.set(fileName, url);
-      }
-    }
-    this.preloadAllImages();
+  constructor(
+    textureStore: RoadTextureStore = new RoadTextureStore(),
+    segmentMatcher: RoadSegmentMatcher = new RoadSegmentMatcher()
+  ) {
+    this.textureStore = textureStore;
+    this.segmentMatcher = segmentMatcher;
     this.initDustMotes();
-  }
-
-  private preloadAllImages(): void {
-    for (const [fileName, url] of this.rawUrlByFile.entries()) {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = url;
-      this.rawImages.set(fileName, img);
-    }
   }
 
   private initDustMotes(): void {
@@ -144,42 +78,11 @@ export class RoadAssetRenderer {
   }
 
   public reset(): void {
-    this.segmentCache.clear();
-    this.lastBucketChoice.clear();
+    this.segmentMatcher.reset();
   }
 
   public isReady(): boolean {
-    if (this.rawImages.size === 0) return false;
-    for (const img of this.rawImages.values()) {
-      if (!img.complete || img.naturalWidth <= 0) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private getTextureSource(file: string, mirror: boolean): CanvasImageSource | null {
-    const img = this.rawImages.get(file);
-    if (!img || !img.complete || img.naturalWidth <= 0) {
-      return null;
-    }
-    if (!mirror) {
-      return img;
-    }
-    const cacheKey = `mirror:${file}`;
-    let mirrored = this.mirroredCanvases.get(cacheKey);
-    if (!mirrored) {
-      mirrored = document.createElement('canvas');
-      mirrored.width = img.naturalWidth;
-      mirrored.height = img.naturalHeight;
-      const octx = mirrored.getContext('2d');
-      if (!octx) return img;
-      octx.translate(mirrored.width, 0);
-      octx.scale(-1, 1);
-      octx.drawImage(img, 0, 0);
-      this.mirroredCanvases.set(cacheKey, mirrored);
-    }
-    return mirrored;
+    return this.textureStore.isReady();
   }
 
   // =========================================================================
@@ -284,199 +187,6 @@ export class RoadAssetRenderer {
   }
 
   // =========================================================================
-  // Segment Visual Assignment & Neighbor Trim Joins
-  // =========================================================================
-
-  private pickVariant(
-    dirKey: 'ltr' | 'rtl',
-    bucket: 'short' | 'cont' | 'long' | 'broken',
-    variantSeed: number
-  ): RoadPieceMeta | undefined {
-    const dirBuckets = roadManifest[dirKey];
-    if (!dirBuckets) return undefined;
-    const items = dirBuckets[bucket];
-    if (!items || items.length === 0) return undefined;
-
-    const bucketKey = `${dirKey}_${bucket}`;
-    const lastId = this.lastBucketChoice.get(bucketKey) ?? '';
-    const candidates = items.length > 1 ? items.filter((item) => item.id !== lastId) : items;
-    const pool = candidates.length > 0 ? candidates : items;
-    const chosen = pool[posMod(variantSeed, pool.length)];
-    this.lastBucketChoice.set(bucketKey, chosen.id);
-    return chosen;
-  }
-
-  private syncSegments(segments: SlopeSegment[]): void {
-    // Prune culled segments from visual cache cleanly
-    if (this.segmentCache.size > segments.length + 32) {
-      const liveIds = new Set(segments.map((s) => s.id));
-      for (const cachedId of this.segmentCache.keys()) {
-        if (!liveIds.has(cachedId)) {
-          this.segmentCache.delete(cachedId);
-        }
-      }
-    }
-
-    let added = false;
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      if (this.segmentCache.has(seg.id)) continue;
-      added = true;
-      this.assignSegmentVisual(seg);
-    }
-
-    if (added) {
-      this.recomputeSegmentJoins(segments);
-    }
-  }
-
-  private assignSegmentVisual(seg: SlopeSegment): void {
-    const vseed = seg.id * 131 + 17;
-
-    if (seg.type === 'TURN') {
-      const side: 'left' | 'right' = seg.direction === 'RIGHT_DOWN' ? 'right' : 'left';
-      const corners = roadManifest.corners?.[side] ?? [];
-      let cornerAsset: CornerPieceMeta | undefined;
-      if (corners.length > 0) {
-        const key = `corner_${side}`;
-        const lastId = this.lastBucketChoice.get(key) ?? '';
-        const candidates = corners.length > 1 ? corners.filter((c) => c.id !== lastId) : corners;
-        const pool = candidates.length > 0 ? candidates : corners;
-        cornerAsset = pool[posMod(vseed, pool.length)];
-        this.lastBucketChoice.set(key, cornerAsset.id);
-      }
-      this.segmentCache.set(seg.id, {
-        type: seg.type,
-        side,
-        cornerAsset,
-        trimStart: 0,
-        trimEnd: 0,
-        extStart: 0,
-        extEnd: 0,
-        leftSpan: 0,
-        rightSpan: 0,
-        natTotal: 0,
-      });
-      return;
-    }
-
-    const dirKey: 'ltr' | 'rtl' = seg.direction === 'RIGHT_DOWN' ? 'ltr' : 'rtl';
-
-    if (seg.type === 'GAP') {
-      const brokenAsset = this.pickVariant(dirKey, 'broken', vseed);
-      const fillerAsset = this.pickVariant(dirKey, 'short', vseed + 17);
-      this.segmentCache.set(seg.id, {
-        type: seg.type,
-        dirKey,
-        asset: brokenAsset,
-        fillerAsset,
-        trimStart: 0,
-        trimEnd: 0,
-        extStart: 0,
-        extEnd: 0,
-        leftSpan: seg.length,
-        rightSpan: 120,
-        natTotal: 340,
-      });
-      return;
-    }
-
-    const bucket: 'short' | 'cont' | 'long' =
-      seg.length < 130 ? 'short' : seg.length < 192 ? 'cont' : 'long';
-    const roadAsset = this.pickVariant(dirKey, bucket, vseed);
-    this.segmentCache.set(seg.id, {
-      type: seg.type,
-      dirKey,
-      asset: roadAsset,
-      trimStart: 0,
-      trimEnd: 0,
-      extStart: 0,
-      extEnd: 0,
-      leftSpan: 0,
-      rightSpan: 0,
-      natTotal: 0,
-    });
-  }
-
-  private recomputeSegmentJoins(segments: SlopeSegment[]): void {
-    const visW = GAME_CONSTANTS.ROAD_WIDTH * VIS_WIDTH_SCALE;
-    const miterExt = visW * 0.14;
-
-    for (const seg of segments) {
-      const v = this.segmentCache.get(seg.id);
-      if (v && v.type === 'STRAIGHT') {
-        v.trimStart = 0;
-        v.trimEnd = 0;
-        v.extStart = 0;
-        v.extEnd = 0;
-      }
-    }
-
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      const v = this.segmentCache.get(seg.id);
-      if (!v) continue;
-
-      if (seg.type === 'STRAIGHT') {
-        if (i > 0 && segments[i - 1].type === 'TURN') {
-          v.extStart = miterExt;
-        }
-        if (i + 1 < segments.length && segments[i + 1].type === 'TURN') {
-          v.extEnd = miterExt;
-        }
-      } else if (seg.type === 'GAP') {
-        const asset = v.asset;
-        if (!asset) continue;
-        const whwOrtho = asset.walk_half_w_ortho_px || asset.walk_half_w_px;
-        const natTotal = clamp((asset.length_px / Math.max(16, 2 * whwOrtho)) * visW, 220, 390);
-        const g0 = asset.gap_t0;
-        const g1 = asset.gap_t1;
-
-        const leftNat = g0 * natTotal;
-        const prevSeg = i > 0 ? segments[i - 1] : undefined;
-        const prevPrevIsGap = i >= 2 && segments[i - 2].type === 'GAP';
-        let maxBack = seg.length;
-
-        if (prevSeg?.type === 'TURN') {
-          maxBack += miterExt;
-        } else if (prevSeg?.type === 'STRAIGHT') {
-          maxBack += prevSeg.length * (prevPrevIsGap ? 0.42 : 0.85);
-        }
-
-        const leftSpan = Math.min(leftNat, maxBack);
-        v.leftSpan = leftSpan;
-        v.natTotal = natTotal;
-
-        if (prevSeg?.type === 'STRAIGHT' && leftSpan > seg.length + 8) {
-          const pv = this.segmentCache.get(prevSeg.id);
-          if (pv) {
-            pv.trimEnd = Math.min(prevSeg.length * 0.92, leftSpan - seg.length - 4);
-          }
-        }
-
-        const rightNat = (1 - g1) * natTotal;
-        const nextSeg = i + 1 < segments.length ? segments[i + 1] : undefined;
-        if (nextSeg?.type === 'STRAIGHT') {
-          const nextNextIsTurn = i + 2 < segments.length && segments[i + 2].type === 'TURN';
-          const nextNextIsGap = i + 2 < segments.length && segments[i + 2].type === 'GAP';
-          let maxFwd = nextSeg.length * (nextNextIsGap ? 0.48 : 1.0);
-          if (nextNextIsTurn) {
-            maxFwd += miterExt;
-          }
-          const rightSpan = Math.min(rightNat, maxFwd);
-          v.rightSpan = rightSpan;
-          const nv = this.segmentCache.get(nextSeg.id);
-          if (nv) {
-            nv.trimStart = Math.max(0, rightSpan - 4);
-          }
-        } else {
-          v.rightSpan = Math.min(rightNat, 130);
-        }
-      }
-    }
-  }
-
-  // =========================================================================
   // Sunlit Barn Backdrop & Atmospheric Lighting
   // =========================================================================
 
@@ -484,22 +194,45 @@ export class RoadAssetRenderer {
     ctx: CanvasRenderingContext2D,
     vpW: number,
     vpH: number,
-    animTime: number
+    animTime: number,
+    bgImage?: HTMLImageElement | null
   ): void {
-    // 1. Warm golden-amber barn background gradient matching concept backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
-    bgGrad.addColorStop(0.0, '#4a2b17');
-    bgGrad.addColorStop(0.42, '#995c2b');
-    bgGrad.addColorStop(1.0, '#db9e4d');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, vpW, vpH);
+    const hasBgImage =
+      bgImage !== undefined &&
+      bgImage !== null &&
+      bgImage.complete &&
+      bgImage.naturalWidth > 0 &&
+      bgImage.naturalHeight > 0;
 
-    // 2. Subtle vertical wooden barn framing beams on left & right margins
-    ctx.fillStyle = 'rgba(46, 23, 10, 0.35)';
+    if (hasBgImage && bgImage) {
+      const imgW = bgImage.naturalWidth;
+      const imgH = bgImage.naturalHeight;
+      const scale = Math.max(vpW / imgW, vpH / imgH);
+      const drawW = imgW * scale;
+      const drawH = imgH * scale;
+      const drawX = (vpW - drawW) * 0.5;
+      const drawY = (vpH - drawH) * 0.5;
+      ctx.drawImage(bgImage, drawX, drawY, drawW, drawH);
+
+      // Subtle warm atmospheric tint so road planks and egg stay crisp
+      ctx.fillStyle = 'rgba(74, 43, 23, 0.14)';
+      ctx.fillRect(0, 0, vpW, vpH);
+    } else {
+      // Fallback: Warm golden-amber barn background gradient matching concept backdrop
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, vpH);
+      bgGrad.addColorStop(0.0, '#4a2b17');
+      bgGrad.addColorStop(0.42, '#995c2b');
+      bgGrad.addColorStop(1.0, '#db9e4d');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, vpW, vpH);
+    }
+
+    // Subtle vertical wooden barn framing beams on left & right margins
+    ctx.fillStyle = hasBgImage ? 'rgba(46, 23, 10, 0.20)' : 'rgba(46, 23, 10, 0.35)';
     ctx.fillRect(0, 0, 26, vpH);
     ctx.fillRect(vpW - 26, 0, 26, vpH);
 
-    // 3. Soft diagonal morning sunbeams streaming across upper barn
+    // Soft diagonal morning sunbeams streaming across upper barn
     for (let i = 0; i < 4; i++) {
       const shift = Math.sin(animTime * 0.55 + i * 1.4) * 10;
       const x0 = vpW * (0.14 + i * 0.21) + shift;
@@ -516,7 +249,7 @@ export class RoadAssetRenderer {
       ctx.fill();
     }
 
-    // 4. Floating sunlit golden dust motes
+    // Floating sunlit golden dust motes
     for (const m of this.dustMotes) {
       const mx = posMod(m.nx + m.vx * animTime, 1) * vpW;
       const my = posMod(m.ny + m.vy * animTime, 1) * vpH;
@@ -545,8 +278,8 @@ export class RoadAssetRenderer {
       return false;
     }
 
-    this.syncSegments(segments);
-    const visHalfW = GAME_CONSTANTS.ROAD_WIDTH * 0.5 * VIS_WIDTH_SCALE;
+    this.segmentMatcher.syncSegments(segments);
+    const visHalfW = GAME_CONSTANTS.ROAD_WIDTH * 0.5 * ROAD_VIS_WIDTH_SCALE;
 
     // Pass 1: Vertical timber support columns beneath TURN corners
     for (const seg of segments) {
@@ -558,7 +291,7 @@ export class RoadAssetRenderer {
     // Pass 2: Road decks, broken-gap split cliffs, and chamfered turn corner caps (distant -> near)
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
-      const v = this.segmentCache.get(seg.id);
+      const v = this.segmentMatcher.getVisual(seg.id);
       if (!v) continue;
 
       if (seg.type === 'STRAIGHT') {
@@ -638,7 +371,7 @@ export class RoadAssetRenderer {
   ): void {
     const asset = v.asset;
     if (!asset) return;
-    const tex = this.getTextureSource(asset.file, asset.mirror);
+    const tex = this.textureStore.getTextureSource(asset.file, asset.mirror);
     if (!tex) return;
 
     const dir = this.getDirVector(seg.direction);
@@ -735,7 +468,7 @@ export class RoadAssetRenderer {
   ): void {
     const asset = v.asset;
     if (!asset) return;
-    const tex = this.getTextureSource(asset.file, asset.mirror);
+    const tex = this.textureStore.getTextureSource(asset.file, asset.mirror);
     if (!tex) return;
 
     const dir = this.getDirVector(seg.direction);
@@ -759,7 +492,7 @@ export class RoadAssetRenderer {
 
     // Optional solid filler runway behind left wing if runway exceeds broken wing coverage
     if (leftSpan < seg.length - 6 && v.fillerAsset) {
-      const fillerTex = this.getTextureSource(v.fillerAsset.file, v.fillerAsset.mirror);
+      const fillerTex = this.textureStore.getTextureSource(v.fillerAsset.file, v.fillerAsset.mirror);
       if (fillerTex) {
         const fEndX = seg.endX - dir.dx * (leftSpan - 8);
         const fEndY = seg.endY - dir.dy * (leftSpan - 8);
@@ -811,7 +544,7 @@ export class RoadAssetRenderer {
   ): void {
     const corner = v.cornerAsset;
     if (!corner) return;
-    const tex = this.getTextureSource(corner.file, corner.mirror);
+    const tex = this.textureStore.getTextureSource(corner.file, corner.mirror);
     if (!tex) return;
 
     const proj = this.projectPoint(seg.startX, seg.startY, camX, camY, vpW, vpH);
