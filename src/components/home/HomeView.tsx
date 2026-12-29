@@ -11,6 +11,7 @@ import {
   updateSettings,
 } from '../../utils/storage';
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
+import titleLogoUrl from '../../assets/ui/title_logo.webp';
 import { sound, triggerHaptic } from '../../audio/sound';
 import { WireframeElementBox } from './WireframeElementBox';
 import {
@@ -260,6 +261,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'bg-transparent'
               }`}
             >
+              {!editor.stageEditable && activeTab === 'MAIN' && (
+                <div
+                  className="pointer-events-none select-none absolute left-1/2 -translate-x-1/2 z-[6] flex justify-center"
+                  style={{ top: 52, width: 228 }}
+                >
+                  <img
+                    src={titleLogoUrl}
+                    alt="Rolling Egg"
+                    draggable={false}
+                    className="w-full h-auto drop-shadow-[0_4px_6px_rgba(62,35,15,0.42)]"
+                  />
+                </div>
+              )}
+
               {editor.sortedForRender.map((el) => (
                 <WireframeElementBox
                   key={`${activeTab}-${el.id}`}
