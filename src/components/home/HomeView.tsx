@@ -76,6 +76,7 @@ import {
 } from './HomeLayoutPanels';
 import { LayoutSyncModal } from './LayoutSyncModal';
 import { SkinDetailModal } from './SkinDetailModal';
+import { useEditorMode } from '../../hooks/useEditorMode';
 import {
   GachaRatesModal,
   GachaResultModal,
@@ -341,14 +342,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const snapPx = snapGrid ? 4 : 0;
   activeTabRef.current = activeTab;
 
+  const isEditorEnabled = useEditorMode();
   const isDesktopViewport = viewportWidth >= 840;
   const mobileFrameWidth = isDesktopViewport ? MOBILE_STAGE_WIDTH : Math.min(viewportWidth, 430);
   const stageScale = isDesktopViewport ? 1 : mobileFrameWidth / MOBILE_STAGE_WIDTH;
   const stageScaleRef = useRef<number>(stageScale);
   stageScaleRef.current = stageScale;
 
-  // PC·모바일 모두 기본 실행 모드(!editable), [UI 편집] 전환 시에만 편집 가능
-  const stageEditable = isDesktopViewport ? !isPreviewMode : isMobileEditMode;
+  // ?editor=1 개발자 모드에서만 에디터 UI 및 편집 가능 상태를 활성화
+  const stageEditable = isEditorEnabled && (isDesktopViewport ? !isPreviewMode : isMobileEditMode);
 
   const showClipboardNotice = useCallback((msg: string) => {
     setClipboardNotice(msg);
@@ -1137,8 +1139,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="absolute inset-0 bg-slate-100 flex items-center justify-center select-none z-20 overflow-hidden">
-      {/* 1. 좌측 여백: UI 레이어/요소 목록 & 복사·붙여넣기 & Undo/Redo 패널 (데스크톱 >= 840px) */}
-      {isDesktopViewport && (
+      {/* 1. 좌측 여백: UI 레이어/요소 목록 & 복사·붙여넣기 & Undo/Redo 패널 (에디터 모드 & 데스크톱 >= 840px) */}
+      {isEditorEnabled && isDesktopViewport && (
         <div className="flex-1 h-full flex justify-end overflow-hidden">
           <LeftLayerPanel
             activeTab={activeTab}
@@ -1204,8 +1206,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </header>
 
-        {/* 2.1b 모바일 전용 컴팩트 에디터 / Undo·Redo / 반영 툴바 (< 840px) */}
-        {!isDesktopViewport && (
+        {/* 2.1b 모바일 전용 컴팩트 에디터 / Undo·Redo / 반영 툴바 (?editor=1 & < 840px) */}
+        {isEditorEnabled && !isDesktopViewport && (
           <div
             role="toolbar"
             aria-label="모바일 UI 편집 툴바"
@@ -1417,7 +1419,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </main>
 
         {/* 2.2b 모바일 편집 모드: 붙여넣기 바 (복사된 요소가 있을 때 모든 탭에서 즉시 1탭 붙여넣기) */}
-        {!isDesktopViewport && isMobileEditMode && copiedElement && (
+        {isEditorEnabled && !isDesktopViewport && isMobileEditMode && copiedElement && (
           <div className="w-full px-2.5 py-1 border-t border-emerald-200 bg-emerald-50/95 flex items-center justify-between gap-2 shrink-0 z-30">
             <span className="text-[10px] font-bold text-emerald-900 truncate">
               클립보드: {copiedElement.name}
@@ -1434,7 +1436,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
 
         {/* 2.2c 모바일 편집 모드: 선택 요소 플로팅 퀵 액션 바 */}
-        {!isDesktopViewport && isMobileEditMode && selectedElement && (
+        {isEditorEnabled && !isDesktopViewport && isMobileEditMode && selectedElement && (
           <div className="w-full px-2.5 py-1.5 border-t border-blue-200 bg-blue-50/95 flex items-center justify-between gap-1.5 shrink-0 z-30">
             <button
               type="button"
@@ -1495,8 +1497,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </div>
 
-      {/* 3. 우측 여백: 선택 요소 이름/설명/크기/순서/내보내기 인스펙터 (데스크톱 >= 840px) */}
-      {isDesktopViewport && (
+      {/* 3. 우측 여백: 선택 요소 이름/설명/크기/순서/내보내기 인스펙터 (에디터 모드 & 데스크톱 >= 840px) */}
+      {isEditorEnabled && isDesktopViewport && (
         <div className="flex-1 h-full flex justify-start overflow-hidden">
           <RightInspectorPanel
             activeTab={activeTab}
@@ -1515,7 +1517,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* 4. 모바일 레이어 & 요소 추가 시트 */}
-      {!isDesktopViewport && mobileLayerOpen && (
+      {isEditorEnabled && !isDesktopViewport && mobileLayerOpen && (
         <MobileLayerSheet
           activeTab={activeTab}
           elements={currentElements}
@@ -1533,7 +1535,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* 5. 모바일 요소 속성 편집 시트 */}
-      {!isDesktopViewport && mobileInspectorOpen && selectedElement && (
+      {isEditorEnabled && !isDesktopViewport && mobileInspectorOpen && selectedElement && (
         <MobileInspectorSheet
           activeTab={activeTab}
           selectedElement={selectedElement}
@@ -1548,7 +1550,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* 6. 단일 모달 스택 가드 (동시에 1개만 노출) */}
-      {activeModal.type === 'LAYOUT_SYNC' && (
+      {isEditorEnabled && activeModal.type === 'LAYOUT_SYNC' && (
         <LayoutSyncModal
           allLayouts={layouts}
           initialMode={activeModal.mode}
