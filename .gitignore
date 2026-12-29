@@ -4,3 +4,19 @@ node_modules
 .tmp
 godot/.godot/
 godot/assets/
+
+# Stigmergic runtime artifacts
+.stig/worktrees/
+.stig/STOP
+.stig/state.json
+.stig/history.jsonl
+.stig/audit.jsonl
+
+# Common secrets & local files
+.env
+.env.*
+*.pem
+*.key
+__pycache__/
+*.pyc
+.pytest_cache/
