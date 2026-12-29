@@ -7,7 +7,7 @@ interface ControlsProps {
   disabled?: boolean;
 }
 
-export const Controls: React.FC<ControlsProps> = ({
+const ControlsComponent: React.FC<ControlsProps> = ({
   onJump,
   onTurn,
   disabled,
@@ -56,3 +56,5 @@ export const Controls: React.FC<ControlsProps> = ({
     </div>
   );
 };
+
+export const Controls = React.memo(ControlsComponent);

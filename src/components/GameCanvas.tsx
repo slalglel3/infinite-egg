@@ -6,15 +6,20 @@ interface GameCanvasProps {
   onJump: () => void;
   onTurn: () => void;
   onTogglePause?: () => void;
+  isActive?: boolean;
 }
 
-export const GameCanvas: React.FC<GameCanvasProps> = ({
+const MAX_CANVAS_DPR = 2;
+
+const GameCanvasComponent: React.FC<GameCanvasProps> = ({
   engine,
   onJump,
   onTurn,
   onTogglePause,
+  isActive = true,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const onJumpRef = useRef(onJump);
   const onTurnRef = useRef(onTurn);
   const onTogglePauseRef = useRef(onTogglePause);
@@ -29,13 +34,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctxRef.current = ctx;
 
-    let animationFrameId: number;
-    let lastTime = performance.now();
-
-    // 1. 화면 리사이즈 핸들러 (고해상도 DPR 지원)
+    // 1. 화면 리사이즈 핸들러 (고해상도 DPR 지원, 과도한 GPU 필레이트 방지를 위해 최대 2배 제한)
     const handleResize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_CANVAS_DPR);
       const width = window.innerWidth;
       const height = window.innerHeight;
 
@@ -46,6 +49,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       engine.setScreenSize(width, height);
+      engine.render(ctx);
     };
 
     handleResize();
@@ -88,7 +92,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
 
-    // 3. 메인 게임 루프 (60/120 FPS 부드러운 가변 델타타임, 음수/스파이크 dt 원천 차단)
+    return () => {
+      ctxRef.current = null;
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [engine]);
+
+  // 3. 메인 게임 루프 (플레이 중일 때만 rAF 구동, 홈/일시정지/게임오버 시 1회 렌더 후 대기)
+  useEffect(() => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+
+    engine.render(ctx);
+    if (!isActive) return;
+
+    let animationFrameId: number;
+    let lastTime = performance.now();
+
     const loop = (currentTime: number) => {
       const rawDt = (currentTime - lastTime) / 1000;
       lastTime = Math.max(lastTime, currentTime);
@@ -102,13 +123,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     animationFrameId = requestAnimationFrame(loop);
 
-    // 클린업 (메모리 및 이벤트 누수 완전 방지)
     return () => {
       cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
-      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [engine]);
+  }, [engine, isActive]);
 
   return (
     <canvas
@@ -117,3 +135,5 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     />
   );
 };
+
+export const GameCanvas = React.memo(GameCanvasComponent);

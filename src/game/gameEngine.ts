@@ -6,7 +6,7 @@ import { MapGenerator } from './mapGenerator';
 import { EggRenderer } from './eggRenderer';
 import { RoadAssetRenderer, type VisualMode } from './roadAssetRenderer';
 import { PerspectiveCamera } from './perspectiveCamera';
-import { EggPhysicsController } from './eggPhysicsController';
+import { EggPhysicsController, type EggPhysicsCallbacks } from './eggPhysicsController';
 import { GameSceneRenderer } from './gameSceneRenderer';
 import { sound } from '../audio/sound';
 
@@ -47,6 +47,15 @@ export class GameEngine {
 
   // 콜백
   public onGameOver?: (stats: GameStats, reason: 'CRACKED' | 'FALL') => void;
+  private readonly physicsCallbacks: EggPhysicsCallbacks = {
+    spawnTextParticle: (x: number, y: number, text: string, color: string) =>
+      this.spawnTextParticle(x, y, text, color),
+    spawnCollapseChunks: (x: number, y: number) => this.spawnCollapseChunks(x, y),
+    addScreenShake: (amount: number) => {
+      this.screenShake = amount;
+    },
+    onStartCracked: () => this.startCrackedSequence(),
+  };
 
   public get cameraX(): number {
     return this.camera.x;
@@ -279,16 +288,6 @@ export class GameEngine {
 
     this.stats.elapsedSec += safeDt;
 
-    const physicsCallbacks = {
-      spawnTextParticle: (x: number, y: number, text: string, color: string) =>
-        this.spawnTextParticle(x, y, text, color),
-      spawnCollapseChunks: (x: number, y: number) => this.spawnCollapseChunks(x, y),
-      addScreenShake: (amount: number) => {
-        this.screenShake = amount;
-      },
-      onStartCracked: () => this.startCrackedSequence(),
-    };
-
     // 고속 이동 및 프레임 드랍 시에도 길 경계를 뛰어넘지 않도록 1/90s 이하로 서브 스텝 분할
     const subSteps = Math.max(1, Math.ceil(safeDt / (1 / 90)));
     const stepDt = safeDt / subSteps;
@@ -307,7 +306,7 @@ export class GameEngine {
           this.stats,
           this.activeSkinEffects,
           stepDt,
-          physicsCallbacks
+          this.physicsCallbacks
         );
       } else if (this.egg.state === 'JUMPING') {
         this.physics.updateJumping(
@@ -316,7 +315,7 @@ export class GameEngine {
           this.stats,
           this.activeSkinEffects,
           stepDt,
-          physicsCallbacks
+          this.physicsCallbacks
         );
       }
 
