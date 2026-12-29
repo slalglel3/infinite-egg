@@ -287,12 +287,8 @@ export function syncTimedProgress(
   const keys = getPeriodKeys(now);
   let next = progress;
 
-  // 활동력 자동 회복 (3분당 1)
-  if (next.stamina >= next.maxStamina) {
-    if (next.lastStaminaRegenAt !== now) {
-      next = { ...next, lastStaminaRegenAt: now };
-    }
-  } else {
+  // 활동력 자동 회복 (3분당 1) — 이미 최대치면 lastStaminaRegenAt을 매초 갱신하지 않음
+  if (next.stamina < next.maxStamina) {
     const elapsed = Math.max(0, now - next.lastStaminaRegenAt);
     const gained = Math.floor(elapsed / STAMINA_REGEN_INTERVAL_MS);
     if (gained > 0) {

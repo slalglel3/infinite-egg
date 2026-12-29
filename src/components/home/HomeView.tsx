@@ -62,7 +62,6 @@ import {
   purchaseShopPack,
   RUN_STAMINA_COST,
   SHOP_PACKS,
-  syncTimedProgress,
   updateNickname,
   updateSettings,
 } from '../../utils/storage';
@@ -358,15 +357,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }, 2200);
   }, []);
 
-  // 1초 타이머: 활동력 회복 카운트다운 및 미션 초기화 타이머 실시간 갱신
+  // 1초 타이머: 활동력 회복 카운트다운 및 미션 초기화 타이머 UI 표시 갱신
+  // (진행도 syncTimedProgress 갱신은 App.tsx 단일 타이머가 담당)
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const now = Date.now();
-      setNowTs(now);
-      onUpdateProgress((prev) => syncTimedProgress(prev, now));
+      setNowTs(Date.now());
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [onUpdateProgress]);
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
