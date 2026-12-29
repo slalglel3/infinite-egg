@@ -43,6 +43,9 @@ export class EggRenderer {
       img.onload = () => {
         this.eggSpriteReady = img.naturalWidth > 0 && img.naturalHeight > 0;
       };
+      img.onerror = () => {
+        this.eggSpriteReady = false;
+      };
       img.src = eggClassicUrl;
       this.eggSprite = img;
     }
@@ -53,7 +56,8 @@ export class EggRenderer {
       this.eggSpriteReady &&
       this.eggSprite !== null &&
       this.eggSprite.complete &&
-      this.eggSprite.naturalWidth > 0
+      this.eggSprite.naturalWidth > 0 &&
+      this.eggSprite.naturalHeight > 0
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Check,
@@ -29,6 +29,30 @@ import {
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 import titleLogoUrl from '../../assets/ui/title_logo.webp';
 import eggClassicUrl from '../../assets/sprites/egg_classic.webp';
+
+const HomeEggAvatar: React.FC<{ name: string; fallback: React.ReactNode }> = ({
+  name,
+  fallback,
+}) => {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <div className="w-full h-full flex items-center justify-center p-1.5 overflow-hidden pointer-events-none select-none">
+      <img
+        src={eggClassicUrl}
+        alt={name}
+        draggable={false}
+        decoding="async"
+        onError={() => setFailed(true)}
+        className="max-h-full max-w-full w-auto h-auto object-contain drop-shadow-[0_10px_14px_rgba(38,18,8,0.34)]"
+      />
+    </div>
+  );
+};
 
 interface WireframeElementBoxProps {
   element: HomeLayoutElement;
@@ -354,21 +378,8 @@ function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOve
       );
     }
 
-    case 'avatar':
-      if (el.id === 'home-egg-avatar') {
-        return (
-          <div className="w-full h-full flex items-center justify-center p-1 overflow-visible pointer-events-none select-none">
-            <img
-              src={eggClassicUrl}
-              alt={el.name}
-              draggable={false}
-              decoding="async"
-              className="max-h-full max-w-full w-auto h-auto object-contain drop-shadow-[0_10px_14px_rgba(38,18,8,0.34)]"
-            />
-          </div>
-        );
-      }
-      return (
+    case 'avatar': {
+      const svgFallback = (
         <div className="w-full h-full flex flex-col items-center justify-center gap-1 p-1.5 overflow-hidden">
           <svg viewBox="0 0 100 116" className="max-h-[72%] w-auto shrink" fill="none">
             <path
@@ -403,6 +414,11 @@ function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOve
           </span>
         </div>
       );
+      if (el.id === 'home-egg-avatar') {
+        return <HomeEggAvatar name={el.name} fallback={svgFallback} />;
+      }
+      return svgFallback;
+    }
 
     case 'segmented': {
       const labels = extractSegmentLabels(el.name);
