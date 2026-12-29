@@ -1,7 +1,17 @@
 import { Egg, EggSplat, Particle } from '../types/game';
 import { GAME_CONSTANTS } from './constants';
+import eggClassicUrl from '../assets/sprites/egg_classic.webp';
 
 export class EggRenderer {
+  private readonly shellPath: Path2D | null =
+    typeof Path2D !== 'undefined'
+      ? new Path2D(
+          'M 50 10 C 74 10, 92 38, 92 65 C 92 90, 75 106, 50 106 C 25 106, 8 90, 8 65 C 8 38, 26 10, 50 10 Z'
+        )
+      : null;
+  private readonly eggSprite: HTMLImageElement | null = null;
+  private eggSpriteReady = false;
+
   // 금(Crack) 패턴 벡터 (50, 58 기준 상대 좌표)
   private crackPatterns: Array<Array<{ x: number; y: number }>> = [
     [
@@ -26,7 +36,32 @@ export class EggRenderer {
     ],
   ];
 
-  // 1. 투명 와이어프레임 달걀 본체 및 바닥 접지 그림자 테두리
+  constructor() {
+    if (typeof Image !== 'undefined') {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        this.eggSpriteReady = img.naturalWidth > 0 && img.naturalHeight > 0;
+      };
+      img.onerror = () => {
+        this.eggSpriteReady = false;
+      };
+      img.src = eggClassicUrl;
+      this.eggSprite = img;
+    }
+  }
+
+  private isEggSpriteReady(): boolean {
+    return (
+      this.eggSpriteReady &&
+      this.eggSprite !== null &&
+      this.eggSprite.complete &&
+      this.eggSprite.naturalWidth > 0 &&
+      this.eggSprite.naturalHeight > 0
+    );
+  }
+
+  // 1. 달걀 본체 및 바닥 접지 그림자 (에셋 스프라이트 우선, 미준비/와이어프레임 시 폴백)
   public drawEgg(ctx: CanvasRenderingContext2D, egg: Egg): void {
     const rx = GAME_CONSTANTS.EGG_RADIUS_X;
     const ry = GAME_CONSTANTS.EGG_RADIUS_Y;
@@ -70,9 +105,30 @@ export class EggRenderer {
     ctx.scale(egg.squishX * (rx / 42), egg.squishY * (ry / 48));
     ctx.translate(-50, -58);
 
-    const shellPath = new Path2D(
-      'M 50 10 C 74 10, 92 38, 92 65 C 92 90, 75 106, 50 106 C 25 106, 8 90, 8 65 C 8 38, 26 10, 50 10 Z'
-    );
+    if (this.filledShell && this.isEggSpriteReady() && this.eggSprite) {
+      // 종횡비를 유지해 (50, 58) 중심에 스프라이트 배치 (매 프레임 Path2D/Gradient 재생성 방지)
+      const spriteH = 98;
+      const spriteW = spriteH * (this.eggSprite.naturalWidth / this.eggSprite.naturalHeight);
+      ctx.drawImage(this.eggSprite, 50 - spriteW / 2, 58 - spriteH / 2, spriteW, spriteH);
+
+      if (egg.flashDamage && this.shellPath) {
+        // ctx.filter 대신 경량 반투명 틴트 오버레이로 Android WebView GPU 부하 방지
+        ctx.save();
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
+        ctx.fill(this.shellPath);
+        ctx.restore();
+      }
+
+      this.drawCracks(ctx, egg.hp, egg.maxHp);
+      ctx.restore();
+      return;
+    }
+
+    const shellPath = this.shellPath;
+    if (!shellPath) {
+      ctx.restore();
+      return;
+    }
     if (this.filledShell) {
       const eggGrad = ctx.createRadialGradient(38, 38, 6, 50, 62, 54);
       if (egg.flashDamage) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Check,
@@ -28,6 +28,31 @@ import {
 } from '../../utils/homeActions';
 import barnBgUrl from '../../assets/backgrounds/barn_bg.webp';
 import titleLogoUrl from '../../assets/ui/title_logo.webp';
+import eggClassicUrl from '../../assets/sprites/egg_classic.webp';
+
+const HomeEggAvatar: React.FC<{ name: string; fallback: React.ReactNode }> = ({
+  name,
+  fallback,
+}) => {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <div className="w-full h-full flex items-center justify-center p-1.5 overflow-hidden pointer-events-none select-none">
+      <img
+        src={eggClassicUrl}
+        alt={name}
+        draggable={false}
+        decoding="async"
+        onError={() => setFailed(true)}
+        className="max-h-full max-w-full w-auto h-auto object-contain drop-shadow-[0_10px_14px_rgba(38,18,8,0.34)]"
+      />
+    </div>
+  );
+};
 
 interface WireframeElementBoxProps {
   element: HomeLayoutElement;
@@ -353,8 +378,8 @@ function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOve
       );
     }
 
-    case 'avatar':
-      return (
+    case 'avatar': {
+      const svgFallback = (
         <div className="w-full h-full flex flex-col items-center justify-center gap-1 p-1.5 overflow-hidden">
           <svg viewBox="0 0 100 116" className="max-h-[72%] w-auto shrink" fill="none">
             <path
@@ -389,6 +414,11 @@ function renderInnerWireframe(el: HomeLayoutElement, override: ElementRuntimeOve
           </span>
         </div>
       );
+      if (el.id === 'home-egg-avatar') {
+        return <HomeEggAvatar name={el.name} fallback={svgFallback} />;
+      }
+      return svgFallback;
+    }
 
     case 'segmented': {
       const labels = extractSegmentLabels(el.name);
@@ -761,6 +791,7 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
   const isBarnBg = element.id.endsWith('-bg-barn');
   const isParticlesBg = element.id.endsWith('-bg-particles');
   const isTitleLogo = element.id === 'home-title-logo';
+  const isHomeEggAvatar = element.id === 'home-egg-avatar';
   const isFullscreenBackdrop = isBarnBg || isParticlesBg;
   const isHangingSignRopes = element.id.includes('-sign-ropes');
   const isHangingSignBoard = element.id.includes('-sign-board');
@@ -771,7 +802,7 @@ export const WireframeElementBox: React.FC<WireframeElementBoxProps> = ({
 
   const borderClass = isBarnBg
     ? 'border-0 rounded-none bg-amber-950/15'
-    : isParticlesBg || isTitleLogo
+    : isParticlesBg || isTitleLogo || isHomeEggAvatar
       ? editable && isSelected
         ? 'border border-dashed border-blue-500 bg-blue-50/10'
         : 'border-0 bg-transparent'
