@@ -4,6 +4,7 @@ import { getChallengeConfig } from '../data/challenges';
 import { GAME_CONSTANTS } from './constants';
 import { MapGenerator } from './mapGenerator';
 import { EggRenderer } from './eggRenderer';
+import { RoadAssetRenderer, type VisualMode } from './roadAssetRenderer';
 import {
   buildSpanQuad,
   buildTurnCornerPolygon,
@@ -22,6 +23,8 @@ import barnBgUrl from '../assets/backgrounds/barn_bg.webp';
 export class GameEngine {
   private mapGen: MapGenerator;
   private eggRenderer: EggRenderer;
+  private roadAssetRenderer: RoadAssetRenderer;
+  private visualMode: VisualMode = 'ASSET';
 
   public egg: Egg;
   public segments: SlopeSegment[] = [];
@@ -66,6 +69,7 @@ export class GameEngine {
   constructor() {
     this.mapGen = new MapGenerator();
     this.eggRenderer = new EggRenderer();
+    this.roadAssetRenderer = new RoadAssetRenderer();
 
     if (typeof Image !== 'undefined') {
       const img = new Image();
@@ -123,6 +127,14 @@ export class GameEngine {
     this.screenHeight = height;
   }
 
+  public getVisualMode(): VisualMode {
+    return this.visualMode;
+  }
+
+  public setVisualMode(mode: VisualMode): void {
+    this.visualMode = mode;
+  }
+
   public stop(): void {
     this.isRunning = false;
     this.isPaused = false;
@@ -164,6 +176,7 @@ export class GameEngine {
 
     this.mapGen.bandageMultiplier = 1 + Math.max(0, effects.bandageSpawnBonusPct) / 100;
     this.mapGen.reset(0, 0);
+    this.roadAssetRenderer.reset();
     this.segments = this.mapGen.generateInitialMap();
 
     const maxHp = GAME_CONSTANTS.BASE_HP + Math.max(0, effects.maxHpBonus);
@@ -957,18 +970,49 @@ export class GameEngine {
       ctx.translate(shakeX, shakeY);
     }
 
-    this.eggRenderer.setFilledShell(false);
+    const wantAsset = this.visualMode === 'ASSET' || this.visualMode === 'HYBRID';
+    let renderedAssetRoads = false;
 
-    // 1. 순백 와이어프레임 캔버스 & 1m(100px) 기준 격자선
-    this.drawWireframeBackground(ctx);
+    if (wantAsset && this.roadAssetRenderer.isReady()) {
+      this.roadAssetRenderer.renderBackdrop(
+        ctx,
+        this.screenWidth,
+        this.screenHeight,
+        this.animTime,
+        this.bgImage
+      );
+      renderedAssetRoads = this.roadAssetRenderer.renderRoads(
+        ctx,
+        this.segments,
+        this.cameraX,
+        this.cameraY,
+        this.screenWidth,
+        this.screenHeight,
+        this.animTime
+      );
+    }
+
+    this.eggRenderer.setFilledShell(renderedAssetRoads);
+
+    if (!renderedAssetRoads) {
+      // 에셋 미준비 또는 WIREFRAME 모드: 순백/배경 와이어프레임 안전 폴백
+      this.drawWireframeBackground(ctx);
+    }
 
     const drawEggBehindRoad = this.egg.state === 'DEAD_FALLING' && this.egg.jumpArcOffset < -12;
     if (drawEggBehindRoad) {
       this.drawEggProjected(ctx);
     }
 
-    // 2. 원근 비율 투영된 트랙 요소 (코너 자연 연결 + 도약대+GAP + 균열/붕괴 도로)
-    this.drawWireframeRoads(ctx);
+    // 2. 원근 비율 투영된 트랙 요소 (에셋 미준비/HYBRID/WIREFRAME 시 와이어프레임 렌더링)
+    if (!renderedAssetRoads) {
+      this.drawWireframeRoads(ctx);
+    } else if (this.visualMode === 'HYBRID') {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      this.drawWireframeRoads(ctx);
+      ctx.restore();
+    }
 
     // 3. 회복 아이템 & 획득 반경 와이어프레임
     this.drawWireframeItems(ctx);
