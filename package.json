@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc -b --noEmit",
     "build": "tsc -b && vite build && cp dist/index.html infinite-egg.html",
     "preview": "vite preview",
+    "test:e2e": "playwright test",
     "apply-layout": "node scripts/apply-layout-spec.mjs"
   },
   "dependencies": {
@@ -20,6 +22,7 @@
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/canvas-confetti": "^1.9.0",
     "@types/node": "^24.13.3",
